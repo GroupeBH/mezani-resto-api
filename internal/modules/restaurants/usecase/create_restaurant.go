@@ -68,6 +68,7 @@ func (uc CreateRestaurant) Execute(ctx context.Context, input CreateRestaurantIn
 		RestaurantID: restaurant.ID,
 		UserID:       strings.TrimSpace(input.InitialAdmin.UserID),
 		RoleID:       restaurant.ID + "_role_admin",
+		GradeID:      restaurant.ID + "_grade_owner",
 		FirstName:    strings.TrimSpace(input.InitialAdmin.FirstName),
 		LastName:     strings.TrimSpace(input.InitialAdmin.LastName),
 		Email:        strings.TrimSpace(input.InitialAdmin.Email),

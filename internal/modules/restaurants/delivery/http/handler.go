@@ -29,6 +29,10 @@ type listRolesUseCase interface {
 	Execute(ctx context.Context, input usecase.ListRolesInput) ([]domain.Role, error)
 }
 
+type listGradesUseCase interface {
+	Execute(ctx context.Context, input usecase.ListGradesInput) ([]domain.Grade, error)
+}
+
 type listActivitiesUseCase interface {
 	Execute(ctx context.Context, input usecase.ListActivitiesInput) ([]domain.Activity, error)
 }
@@ -41,15 +45,37 @@ type assignStaffRoleUseCase interface {
 	Execute(ctx context.Context, input usecase.AssignStaffRoleInput) (domain.StaffMember, error)
 }
 
+type issueRegistrationCodeUseCase interface {
+	Execute(ctx context.Context, input usecase.IssueRegistrationCodeInput) (usecase.IssueRegistrationCodeOutput, error)
+}
+
+type registerOwnerUseCase interface {
+	Execute(ctx context.Context, input usecase.RegisterOwnerInput) (domain.StaffMember, error)
+}
+
+type loginStaffUseCase interface {
+	Execute(ctx context.Context, input usecase.LoginStaffInput) (domain.StaffMember, error)
+}
+
+type createStaffUserUseCase interface {
+	Execute(ctx context.Context, input usecase.CreateStaffUserInput) (domain.StaffMember, error)
+}
+
 type Handler struct {
-	listRestaurants  listRestaurantsUseCase
-	getRestaurant    getRestaurantUseCase
-	createRestaurant createRestaurantUseCase
-	listRoles        listRolesUseCase
-	listActivities   listActivitiesUseCase
-	listStaff        listStaffUseCase
-	assignStaffRole  assignStaffRoleUseCase
-	logger           *slog.Logger
+	listRestaurants       listRestaurantsUseCase
+	getRestaurant         getRestaurantUseCase
+	createRestaurant      createRestaurantUseCase
+	listRoles             listRolesUseCase
+	listGrades            listGradesUseCase
+	listActivities        listActivitiesUseCase
+	listStaff             listStaffUseCase
+	assignStaffRole       assignStaffRoleUseCase
+	issueRegistrationCode issueRegistrationCodeUseCase
+	registerOwner         registerOwnerUseCase
+	loginStaff            loginStaffUseCase
+	createStaffUser       createStaffUserUseCase
+	tokenService          restaurantTokenService
+	logger                *slog.Logger
 }
 
 func NewHandler(
@@ -57,21 +83,39 @@ func NewHandler(
 	getRestaurant getRestaurantUseCase,
 	createRestaurant createRestaurantUseCase,
 	listRoles listRolesUseCase,
+	listGrades listGradesUseCase,
 	listActivities listActivitiesUseCase,
 	listStaff listStaffUseCase,
 	assignStaffRole assignStaffRoleUseCase,
+	issueRegistrationCode issueRegistrationCodeUseCase,
+	registerOwner registerOwnerUseCase,
+	loginStaff loginStaffUseCase,
+	createStaffUser createStaffUserUseCase,
+	tokenService restaurantTokenService,
 	logger *slog.Logger,
 ) Handler {
 	return Handler{
-		listRestaurants:  listRestaurants,
-		getRestaurant:    getRestaurant,
-		createRestaurant: createRestaurant,
-		listRoles:        listRoles,
-		listActivities:   listActivities,
-		listStaff:        listStaff,
-		assignStaffRole:  assignStaffRole,
-		logger:           logger,
+		listRestaurants:       listRestaurants,
+		getRestaurant:         getRestaurant,
+		createRestaurant:      createRestaurant,
+		listRoles:             listRoles,
+		listGrades:            listGrades,
+		listActivities:        listActivities,
+		listStaff:             listStaff,
+		assignStaffRole:       assignStaffRole,
+		issueRegistrationCode: issueRegistrationCode,
+		registerOwner:         registerOwner,
+		loginStaff:            loginStaff,
+		createStaffUser:       createStaffUser,
+		tokenService:          tokenService,
+		logger:                logger,
 	}
+}
+
+func (h Handler) RegisterAuthRoutes(router gin.IRoutes) {
+	router.POST("/restaurants/:restaurant_id/auth/register", h.RegisterOwner)
+	router.POST("/restaurants/:restaurant_id/auth/login", h.LoginStaff)
+	router.POST("/restaurants/auth/refresh", h.RefreshRestaurantTokens)
 }
 
 func (h Handler) RegisterClientRoutes(router gin.IRoutes) {
@@ -83,6 +127,7 @@ func (h Handler) RegisterAdminRoutes(router gin.IRoutes) {
 	router.GET("/restaurants", h.ListAdmin)
 	router.GET("/restaurants/:restaurant_id", h.GetAdmin)
 	router.GET("/restaurants/:restaurant_id/roles", h.ListRoles)
+	router.GET("/restaurants/:restaurant_id/grades", h.ListGrades)
 	router.GET("/restaurants/:restaurant_id/activities", h.ListActivities)
 	router.GET("/restaurants/:restaurant_id/staff", h.ListStaff)
 	router.POST("/restaurants/:restaurant_id/staff", h.AssignStaffRole)
@@ -92,6 +137,12 @@ func (h Handler) RegisterPlatformRoutes(router gin.IRoutes) {
 	router.GET("/restaurants", h.ListPlatform)
 	router.POST("/restaurants", h.Create)
 	router.GET("/restaurants/:restaurant_id", h.GetPlatform)
+	router.POST("/restaurants/:restaurant_id/auth/registration-codes", h.IssueRegistrationCode)
+}
+
+func (h Handler) RegisterRestaurantRoutes(router gin.IRoutes) {
+	router.GET("/restaurants/:restaurant_id/grades", h.ListGrades)
+	router.POST("/restaurants/:restaurant_id/users", h.CreateStaffUser)
 }
 
 type restaurantResponse struct {
@@ -157,6 +208,16 @@ type roleResponse struct {
 	IsSystem     bool     `json:"is_system"`
 }
 
+type gradeResponse struct {
+	ID           string `json:"id"`
+	RestaurantID string `json:"restaurant_id"`
+	Code         string `json:"code"`
+	Name         string `json:"name"`
+	Description  string `json:"description"`
+	SortOrder    int    `json:"sort_order"`
+	IsSystem     bool   `json:"is_system"`
+}
+
 type activityResponse struct {
 	Code        string `json:"code"`
 	Name        string `json:"name"`
@@ -169,9 +230,12 @@ type staffMemberResponse struct {
 	RestaurantID string `json:"restaurant_id"`
 	UserID       string `json:"user_id"`
 	RoleID       string `json:"role_id"`
+	GradeID      string `json:"grade_id,omitempty"`
 	FirstName    string `json:"first_name"`
 	LastName     string `json:"last_name"`
-	Email        string `json:"email"`
+	Position     string `json:"position,omitempty"`
+	Email        string `json:"email,omitempty"`
+	Username     string `json:"username,omitempty"`
 	Phone        string `json:"phone"`
 	Status       string `json:"status"`
 }
@@ -313,6 +377,27 @@ func (h Handler) ListRoles(c *gin.Context) {
 	httpx.OK(c, gin.H{"roles": toRoleResponses(roles)})
 }
 
+func (h Handler) ListGrades(c *gin.Context) {
+	grades, err := h.listGrades.Execute(c.Request.Context(), usecase.ListGradesInput{
+		RestaurantID: c.Param("restaurant_id"),
+	})
+	if details, ok := err.(validation.Errors); ok {
+		httpx.BadRequest(c, "invalid grades request", details)
+		return
+	}
+	if errors.Is(err, usecase.ErrRestaurantNotFound) {
+		httpx.NotFound(c, "restaurant not found")
+		return
+	}
+	if err != nil {
+		h.logger.Error("list restaurant grades failed", "error", err)
+		httpx.InternalServerError(c, "could not list restaurant grades")
+		return
+	}
+
+	httpx.OK(c, gin.H{"grades": toGradeResponses(grades)})
+}
+
 func (h Handler) ListActivities(c *gin.Context) {
 	activities, err := h.listActivities.Execute(c.Request.Context(), usecase.ListActivitiesInput{
 		RestaurantID: c.Param("restaurant_id"),
@@ -437,6 +522,22 @@ func toRoleResponses(roles []domain.Role) []roleResponse {
 	return responses
 }
 
+func toGradeResponses(grades []domain.Grade) []gradeResponse {
+	responses := make([]gradeResponse, 0, len(grades))
+	for _, grade := range grades {
+		responses = append(responses, gradeResponse{
+			ID:           grade.ID,
+			RestaurantID: grade.RestaurantID,
+			Code:         grade.Code,
+			Name:         grade.Name,
+			Description:  grade.Description,
+			SortOrder:    grade.SortOrder,
+			IsSystem:     grade.IsSystem,
+		})
+	}
+	return responses
+}
+
 func toActivityResponses(activities []domain.Activity) []activityResponse {
 	responses := make([]activityResponse, 0, len(activities))
 	for _, activity := range activities {
@@ -459,14 +560,22 @@ func toStaffMemberResponses(staff []domain.StaffMember) []staffMemberResponse {
 }
 
 func toStaffMemberResponse(member domain.StaffMember) staffMemberResponse {
+	position := member.GradeName
+	if position == "" {
+		position = member.GradeID
+	}
+
 	return staffMemberResponse{
 		ID:           member.ID,
 		RestaurantID: member.RestaurantID,
 		UserID:       member.UserID,
 		RoleID:       member.RoleID,
+		GradeID:      member.GradeID,
 		FirstName:    member.FirstName,
 		LastName:     member.LastName,
+		Position:     position,
 		Email:        member.Email,
+		Username:     member.Username,
 		Phone:        member.Phone,
 		Status:       member.Status,
 	}

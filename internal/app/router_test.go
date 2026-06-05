@@ -2,6 +2,7 @@ package app
 
 import (
 	"bytes"
+	"encoding/json"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -83,6 +84,19 @@ func TestAdminListRestaurantRoles(t *testing.T) {
 	}
 }
 
+func TestAdminListRestaurantGrades(t *testing.T) {
+	router := NewRouter(config.Config{AppEnv: "test"}, slog.Default())
+
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/admin/restaurants/restaurant_demo/grades", nil)
+	rec := httptest.NewRecorder()
+
+	router.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected status %d, got %d", http.StatusOK, rec.Code)
+	}
+}
+
 func TestPlatformCreatesRestaurantWithInitialAdmin(t *testing.T) {
 	router := NewRouter(config.Config{AppEnv: "test"}, slog.Default())
 
@@ -148,6 +162,103 @@ func TestRestaurantAdminAssignsStaffRole(t *testing.T) {
 	}
 }
 
+func TestRestaurantOwnerRegistersWithCodeAndReceivesTokens(t *testing.T) {
+	router := NewRouter(config.Config{AppEnv: "test"}, slog.Default())
+
+	code := issueRestaurantRegistrationCode(t, router)
+
+	body := `{
+		"code":"` + code + `",
+		"email":"owner.registered@example.com",
+		"username":"owner_demo",
+		"phone":"+243000000010",
+		"password":"secret-password"
+	}`
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/restaurants/restaurant_demo/auth/register", bytes.NewBufferString(body))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+
+	router.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("expected status %d, got %d with body %s", http.StatusCreated, rec.Code, rec.Body.String())
+	}
+
+	var response authResponse
+	decodeJSON(t, rec, &response)
+	if response.Tokens.AccessToken == "" || response.Tokens.RefreshToken == "" {
+		t.Fatalf("expected access and refresh tokens, got %+v", response.Tokens)
+	}
+	if response.Staff.Username != "owner_demo" {
+		t.Fatalf("expected registered username, got %q", response.Staff.Username)
+	}
+}
+
+func TestRestaurantStaffLoginReturnsTokens(t *testing.T) {
+	router := NewRouter(config.Config{AppEnv: "test"}, slog.Default())
+
+	code := issueRestaurantRegistrationCode(t, router)
+	registerRestaurantOwner(t, router, code)
+
+	body := `{
+		"phone":"+243000000010",
+		"password":"secret-password"
+	}`
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/restaurants/restaurant_demo/auth/login", bytes.NewBufferString(body))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+
+	router.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected status %d, got %d with body %s", http.StatusOK, rec.Code, rec.Body.String())
+	}
+
+	var response authResponse
+	decodeJSON(t, rec, &response)
+	if response.Tokens.AccessToken == "" || response.Tokens.RefreshToken == "" {
+		t.Fatalf("expected access and refresh tokens, got %+v", response.Tokens)
+	}
+}
+
+func TestRestaurantOwnerCreatesStaffUserWithToken(t *testing.T) {
+	router := NewRouter(config.Config{AppEnv: "test"}, slog.Default())
+
+	code := issueRestaurantRegistrationCode(t, router)
+	owner := registerRestaurantOwner(t, router, code)
+
+	body := `{
+		"role":"restaurant_demo_role_waiter",
+		"first_name":"Claire",
+		"last_name":"Service",
+		"position":"waiter",
+		"phone":"+243000000011",
+		"password":"secret-password"
+	}`
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/restaurants/restaurant_demo/users", bytes.NewBufferString(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+owner.Tokens.AccessToken)
+	rec := httptest.NewRecorder()
+
+	router.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("expected status %d, got %d with body %s", http.StatusCreated, rec.Code, rec.Body.String())
+	}
+
+	var response authResponse
+	decodeJSON(t, rec, &response)
+	if response.Staff.Position != "Serveur" {
+		t.Fatalf("expected created position, got %q", response.Staff.Position)
+	}
+	if response.Staff.GradeID != "restaurant_demo_grade_waiter" {
+		t.Fatalf("expected created grade_id, got %q", response.Staff.GradeID)
+	}
+	if response.Tokens.AccessToken == "" || response.Tokens.RefreshToken == "" {
+		t.Fatalf("expected access and refresh tokens, got %+v", response.Tokens)
+	}
+}
+
 func TestPlatformTokenRequiredWhenConfigured(t *testing.T) {
 	router := NewRouter(config.Config{
 		AppEnv:         "test",
@@ -161,6 +272,76 @@ func TestPlatformTokenRequiredWhenConfigured(t *testing.T) {
 
 	if rec.Code != http.StatusUnauthorized {
 		t.Fatalf("expected status %d, got %d", http.StatusUnauthorized, rec.Code)
+	}
+}
+
+type authResponse struct {
+	Staff struct {
+		Username string `json:"username"`
+		GradeID  string `json:"grade_id"`
+		Position string `json:"position"`
+	} `json:"staff"`
+	Tokens struct {
+		AccessToken  string `json:"access_token"`
+		RefreshToken string `json:"refresh_token"`
+	} `json:"tokens"`
+}
+
+type issueRegistrationCodeResponse struct {
+	Code string `json:"code"`
+}
+
+func issueRestaurantRegistrationCode(t *testing.T, router http.Handler) string {
+	t.Helper()
+
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/platform/restaurants/restaurant_demo/auth/registration-codes", nil)
+	rec := httptest.NewRecorder()
+
+	router.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("expected status %d, got %d with body %s", http.StatusCreated, rec.Code, rec.Body.String())
+	}
+
+	var response issueRegistrationCodeResponse
+	decodeJSON(t, rec, &response)
+	if response.Code == "" {
+		t.Fatal("expected registration code in response")
+	}
+
+	return response.Code
+}
+
+func registerRestaurantOwner(t *testing.T, router http.Handler, code string) authResponse {
+	t.Helper()
+
+	body := `{
+		"code":"` + code + `",
+		"email":"owner.registered@example.com",
+		"username":"owner_demo",
+		"phone":"+243000000010",
+		"password":"secret-password"
+	}`
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/restaurants/restaurant_demo/auth/register", bytes.NewBufferString(body))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+
+	router.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("expected status %d, got %d with body %s", http.StatusCreated, rec.Code, rec.Body.String())
+	}
+
+	var response authResponse
+	decodeJSON(t, rec, &response)
+	return response
+}
+
+func decodeJSON(t *testing.T, rec *httptest.ResponseRecorder, destination any) {
+	t.Helper()
+
+	if err := json.Unmarshal(rec.Body.Bytes(), destination); err != nil {
+		t.Fatalf("decode response body %q: %v", rec.Body.String(), err)
 	}
 }
 

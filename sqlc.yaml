@@ -1,7 +1,7 @@
 version: "2"
 sql:
   - engine: "postgresql"
-    schema: "migrations/000001_restaurants.up.sql"
+    schema: "migrations"
     queries: "internal/modules/restaurants/repository/postgres/queries"
     gen:
       go:

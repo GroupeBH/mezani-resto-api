@@ -17,6 +17,7 @@ type Config struct {
 	AdminTokens    map[string]struct{}
 	PlatformTokens map[string]struct{}
 	Redis          RedisConfig
+	RestaurantAuth RestaurantAuthConfig
 	LogLevel       slog.Level
 }
 
@@ -27,6 +28,14 @@ type RedisConfig struct {
 	DB        int
 	KeyPrefix string
 	CacheTTL  time.Duration
+}
+
+type RestaurantAuthConfig struct {
+	JWTSecret           string
+	JWTIssuer           string
+	AccessTokenTTL      time.Duration
+	RefreshTokenTTL     time.Duration
+	RegistrationCodeTTL time.Duration
 }
 
 func Load() Config {
@@ -49,6 +58,13 @@ func Load() Config {
 			DB:        envInt("REDIS_DB", 0),
 			KeyPrefix: env("REDIS_KEY_PREFIX", "mezani:resto"),
 			CacheTTL:  envDuration("REDIS_CACHE_TTL", 5*time.Minute),
+		},
+		RestaurantAuth: RestaurantAuthConfig{
+			JWTSecret:           env("JWT_SECRET", ""),
+			JWTIssuer:           env("JWT_ISSUER", "mezani-resto-api"),
+			AccessTokenTTL:      envDuration("JWT_ACCESS_TOKEN_TTL", 15*time.Minute),
+			RefreshTokenTTL:     envDuration("JWT_REFRESH_TOKEN_TTL", 7*24*time.Hour),
+			RegistrationCodeTTL: envDuration("RESTAURANT_REGISTRATION_CODE_TTL", 15*time.Minute),
 		},
 		LogLevel: logLevel(appEnv),
 	}

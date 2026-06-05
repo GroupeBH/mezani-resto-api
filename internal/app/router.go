@@ -18,6 +18,8 @@ import (
 	restaurantpostgres "mezani-resto-api/internal/modules/restaurants/repository/postgres"
 	"mezani-resto-api/internal/platform/httpserver"
 	"mezani-resto-api/internal/platform/id"
+	"mezani-resto-api/internal/platform/jwt"
+	"mezani-resto-api/internal/platform/password"
 	platformpostgres "mezani-resto-api/internal/platform/postgres"
 	"mezani-resto-api/internal/platform/redisclient"
 )
@@ -27,6 +29,12 @@ func NewRouter(cfg config.Config, logger *slog.Logger) *gin.Engine {
 	redisClient := newRedisClient(cfg, logger)
 	postgresPool := newPostgresPool(cfg, logger)
 	restaurantRepository := newRestaurantRepository(postgresPool, logger)
+	restaurantTokenService := jwt.NewService(jwt.Config{
+		Secret:          cfg.RestaurantAuth.JWTSecret,
+		Issuer:          cfg.RestaurantAuth.JWTIssuer,
+		AccessTokenTTL:  cfg.RestaurantAuth.AccessTokenTTL,
+		RefreshTokenTTL: cfg.RestaurantAuth.RefreshTokenTTL,
+	})
 
 	orderDeps := orders.Dependencies{
 		Logger:            logger,
@@ -35,9 +43,16 @@ func NewRouter(cfg config.Config, logger *slog.Logger) *gin.Engine {
 		RealtimeKeyPrefix: cfg.Redis.KeyPrefix,
 	}
 	restaurantDeps := restaurants.Dependencies{
-		Logger:     logger,
-		IDs:        ids,
-		Repository: restaurantRepository,
+		Logger:              logger,
+		IDs:                 ids,
+		Repository:          restaurantRepository,
+		PasswordHasher:      password.BcryptHasher{},
+		TokenService:        restaurantTokenService,
+		RegistrationCodeTTL: cfg.RestaurantAuth.RegistrationCodeTTL,
+	}
+
+	publicModules := []httpserver.Module{
+		restaurants.NewAuthModule(restaurantDeps),
 	}
 
 	clientModules := []httpserver.Module{
@@ -62,10 +77,17 @@ func NewRouter(cfg config.Config, logger *slog.Logger) *gin.Engine {
 		restaurants.NewPlatformModule(restaurantDeps),
 	}
 
+	restaurantModules := []httpserver.Module{
+		restaurants.NewWorkspaceModule(restaurantDeps),
+	}
+
 	return httpserver.NewRouter(cfg, logger, httpserver.Options{
-		ClientModules:   clientModules,
-		AdminModules:    adminModules,
-		PlatformModules: platformModules,
+		PublicModules:           publicModules,
+		ClientModules:           clientModules,
+		AdminModules:            adminModules,
+		PlatformModules:         platformModules,
+		RestaurantModules:       restaurantModules,
+		RestaurantTokenVerifier: restaurantTokenService,
 	})
 }
 

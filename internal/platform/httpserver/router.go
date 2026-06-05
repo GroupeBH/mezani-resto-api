@@ -14,9 +14,12 @@ type Module interface {
 }
 
 type Options struct {
-	ClientModules   []Module
-	AdminModules    []Module
-	PlatformModules []Module
+	PublicModules           []Module
+	ClientModules           []Module
+	AdminModules            []Module
+	PlatformModules         []Module
+	RestaurantModules       []Module
+	RestaurantTokenVerifier RestaurantTokenVerifier
 }
 
 func NewRouter(cfg config.Config, _ *slog.Logger, options Options) *gin.Engine {
@@ -43,11 +46,19 @@ func NewRouter(cfg config.Config, _ *slog.Logger, options Options) *gin.Engine {
 		})
 	})
 
+	registerPublicRoutes(api, options.PublicModules)
 	registerClientRoutes(api, cfg.APIKeys, options.ClientModules)
 	registerAdminRoutes(api, cfg.AdminTokens, options.AdminModules)
 	registerPlatformRoutes(api, cfg.PlatformTokens, options.PlatformModules)
+	registerRestaurantRoutes(api, options.RestaurantTokenVerifier, options.RestaurantModules)
 
 	return router
+}
+
+func registerPublicRoutes(api *gin.RouterGroup, modules []Module) {
+	for _, module := range modules {
+		module.RegisterRoutes(api)
+	}
 }
 
 func registerClientRoutes(api *gin.RouterGroup, apiKeys map[string]struct{}, modules []Module) {
@@ -68,5 +79,16 @@ func registerPlatformRoutes(api *gin.RouterGroup, platformTokens map[string]stru
 	platform := api.Group("/platform", PlatformBearerAuth(platformTokens))
 	for _, module := range modules {
 		module.RegisterRoutes(platform)
+	}
+}
+
+func registerRestaurantRoutes(api *gin.RouterGroup, verifier RestaurantTokenVerifier, modules []Module) {
+	if verifier == nil {
+		return
+	}
+
+	restaurant := api.Group("", RestaurantBearerAuth(verifier))
+	for _, module := range modules {
+		module.RegisterRoutes(restaurant)
 	}
 }

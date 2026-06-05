@@ -130,6 +130,111 @@ paths:
                 type: string
         "503":
           description: Realtime is not configured.
+  /api/v1/restaurants/{restaurant_id}/auth/register:
+    post:
+      summary: Register a restaurant manager with a one-time code
+      parameters:
+        - $ref: "#/components/parameters/RestaurantID"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RegisterRestaurantOwnerRequest"
+      responses:
+        "201":
+          description: Manager registered with JWT tokens.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthenticatedStaffResponse"
+        "400":
+          description: Invalid request.
+        "401":
+          description: Invalid or expired registration code.
+  /api/v1/restaurants/{restaurant_id}/auth/login:
+    post:
+      summary: Login a restaurant user with phone and password
+      parameters:
+        - $ref: "#/components/parameters/RestaurantID"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LoginRestaurantStaffRequest"
+      responses:
+        "200":
+          description: User authenticated with JWT tokens.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthenticatedStaffResponse"
+        "401":
+          description: Invalid credentials.
+  /api/v1/restaurants/auth/refresh:
+    post:
+      summary: Refresh restaurant JWT tokens
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [refresh_token]
+              properties:
+                refresh_token:
+                  type: string
+      responses:
+        "200":
+          description: Fresh JWT tokens.
+        "401":
+          description: Invalid refresh token.
+  /api/v1/restaurants/{restaurant_id}/grades:
+    get:
+      summary: List restaurant staff grades/posts
+      security:
+        - RestaurantBearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/RestaurantID"
+      responses:
+        "200":
+          description: Staff grades.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  grades:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/RestaurantGrade"
+        "401":
+          description: Missing or invalid restaurant bearer token.
+  /api/v1/restaurants/{restaurant_id}/users:
+    post:
+      summary: Create a restaurant workspace user
+      security:
+        - RestaurantBearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/RestaurantID"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateRestaurantUserRequest"
+      responses:
+        "201":
+          description: Staff user created with JWT tokens.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthenticatedStaffResponse"
+        "401":
+          description: Missing or invalid restaurant bearer token.
+        "403":
+          description: User cannot manage staff.
   /api/v1/admin/restaurants:
     get:
       summary: List establishments for back-office
@@ -203,6 +308,18 @@ paths:
           description: Establishment profile.
         "404":
           description: Establishment not found.
+  /api/v1/platform/restaurants/{restaurant_id}/auth/registration-codes:
+    post:
+      summary: Generate a one-time manager registration code
+      security:
+        - PlatformBearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/RestaurantID"
+      responses:
+        "201":
+          description: Registration code generated and ready to deliver to the manager.
+        "404":
+          description: Restaurant not found.
   /api/v1/admin/restaurants/{restaurant_id}:
     get:
       summary: Get establishment back-office profile
@@ -225,6 +342,16 @@ paths:
       responses:
         "200":
           description: Restaurant roles.
+  /api/v1/admin/restaurants/{restaurant_id}/grades:
+    get:
+      summary: List grades/posts configured for an establishment
+      security:
+        - AdminBearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/RestaurantID"
+      responses:
+        "200":
+          description: Restaurant staff grades.
   /api/v1/admin/restaurants/{restaurant_id}/activities:
     get:
       summary: List enabled activities/features for an establishment
@@ -329,6 +456,10 @@ components:
       type: http
       scheme: bearer
       bearerFormat: JWT
+    RestaurantBearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
   parameters:
     RestaurantID:
       name: restaurant_id
@@ -430,6 +561,120 @@ components:
           format: email
         phone:
           type: string
+    RegisterRestaurantOwnerRequest:
+      type: object
+      required: [code, email, username, phone, password]
+      properties:
+        code:
+          type: string
+        email:
+          type: string
+          format: email
+        username:
+          type: string
+        phone:
+          type: string
+        password:
+          type: string
+          format: password
+          minLength: 8
+    LoginRestaurantStaffRequest:
+      type: object
+      required: [phone, password]
+      properties:
+        phone:
+          type: string
+        password:
+          type: string
+          format: password
+    CreateRestaurantUserRequest:
+      type: object
+      required: [role, first_name, last_name, phone, password]
+      anyOf:
+        - required: [grade_id]
+        - required: [grade]
+        - required: [position]
+      properties:
+        role:
+          type: string
+        role_id:
+          type: string
+        grade:
+          type: string
+        grade_id:
+          type: string
+        first_name:
+          type: string
+        last_name:
+          type: string
+        position:
+          type: string
+        email:
+          type: string
+          format: email
+        username:
+          type: string
+        phone:
+          type: string
+        password:
+          type: string
+          format: password
+          minLength: 8
+    AuthenticatedStaffResponse:
+      type: object
+      properties:
+        staff:
+          type: object
+          properties:
+            id:
+              type: string
+            restaurant_id:
+              type: string
+            user_id:
+              type: string
+            role_id:
+              type: string
+            grade_id:
+              type: string
+            username:
+              type: string
+            position:
+              type: string
+            phone:
+              type: string
+            status:
+              type: string
+        tokens:
+          type: object
+          properties:
+            access_token:
+              type: string
+            refresh_token:
+              type: string
+            token_type:
+              type: string
+              example: Bearer
+            access_token_expires_in:
+              type: integer
+            refresh_token_expires_in:
+              type: integer
+    RestaurantGrade:
+      type: object
+      properties:
+        id:
+          type: string
+        restaurant_id:
+          type: string
+        code:
+          type: string
+        name:
+          type: string
+        description:
+          type: string
+        sort_order:
+          type: integer
+        is_system:
+          type: boolean
     CreateOrderRequest:
       type: object
       required: [items, order_type, guest_details]

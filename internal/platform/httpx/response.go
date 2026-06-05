@@ -34,6 +34,10 @@ func Unauthorized(c *gin.Context, message string) {
 	c.JSON(http.StatusUnauthorized, ErrorResponse{Error: message})
 }
 
+func Forbidden(c *gin.Context, message string) {
+	c.JSON(http.StatusForbidden, ErrorResponse{Error: message})
+}
+
 func NotFound(c *gin.Context, message string) {
 	c.JSON(http.StatusNotFound, ErrorResponse{Error: message})
 }

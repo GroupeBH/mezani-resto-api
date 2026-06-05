@@ -13,10 +13,16 @@ type StaffMember struct {
 	RestaurantID string
 	UserID       string
 	RoleID       string
+	GradeID      string
+	GradeName    string
 	FirstName    string
 	LastName     string
 	Email        string
+	Username     string
 	Phone        string
+	PasswordHash string
 	Status       string
 	CreatedAt    time.Time
+	RegisteredAt *time.Time
+	UpdatedAt    time.Time
 }

@@ -11,11 +11,13 @@ import (
 )
 
 type Repository struct {
-	mu          sync.RWMutex
-	restaurants map[string]domain.Restaurant
-	roles       map[string][]domain.Role
-	activities  map[string][]domain.Activity
-	staff       map[string][]domain.StaffMember
+	mu                sync.RWMutex
+	restaurants       map[string]domain.Restaurant
+	roles             map[string][]domain.Role
+	grades            map[string][]domain.Grade
+	activities        map[string][]domain.Activity
+	staff             map[string][]domain.StaffMember
+	registrationCodes map[string]domain.RegistrationCode
 }
 
 func NewRepository() *Repository {
@@ -45,11 +47,14 @@ func NewRepository() *Repository {
 		restaurants: map[string]domain.Restaurant{
 			restaurant.ID: restaurant,
 		},
-		roles:      make(map[string][]domain.Role),
-		activities: make(map[string][]domain.Activity),
-		staff:      make(map[string][]domain.StaffMember),
+		roles:             make(map[string][]domain.Role),
+		grades:            make(map[string][]domain.Grade),
+		activities:        make(map[string][]domain.Activity),
+		staff:             make(map[string][]domain.StaffMember),
+		registrationCodes: make(map[string]domain.RegistrationCode),
 	}
 	repository.roles[restaurant.ID] = defaultRoles(restaurant.ID)
+	repository.grades[restaurant.ID] = defaultGrades(restaurant.ID)
 	repository.activities[restaurant.ID] = defaultActivities()
 	repository.staff[restaurant.ID] = []domain.StaffMember{
 		{
@@ -57,12 +62,15 @@ func NewRepository() *Repository {
 			RestaurantID: restaurant.ID,
 			UserID:       "user_demo_admin",
 			RoleID:       restaurant.ID + "_role_admin",
+			GradeID:      restaurant.ID + "_grade_owner",
+			GradeName:    "Gerant",
 			FirstName:    "Demo",
 			LastName:     "Admin",
 			Email:        "admin@mezani.app",
 			Phone:        "+243000000001",
 			Status:       domain.StaffStatusActive,
 			CreatedAt:    now,
+			UpdatedAt:    now,
 		},
 	}
 
@@ -108,12 +116,35 @@ func (r *Repository) Create(_ context.Context, restaurant domain.Restaurant, ini
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
+	if initialAdmin.UpdatedAt.IsZero() {
+		initialAdmin.UpdatedAt = initialAdmin.CreatedAt
+	}
 	r.restaurants[restaurant.ID] = restaurant
 	r.roles[restaurant.ID] = defaultRoles(restaurant.ID)
+	r.grades[restaurant.ID] = defaultGrades(restaurant.ID)
 	r.activities[restaurant.ID] = defaultActivities()
+	if initialAdmin.GradeID == "" {
+		initialAdmin.GradeID = restaurant.ID + "_grade_owner"
+	}
+	if grade, ok := r.findGrade(restaurant.ID, initialAdmin.GradeID); ok {
+		initialAdmin.GradeID = grade.ID
+		initialAdmin.GradeName = grade.Name
+	}
 	r.staff[restaurant.ID] = []domain.StaffMember{initialAdmin}
 
 	return restaurant, nil
+}
+
+func (r *Repository) ListGrades(_ context.Context, restaurantID string) ([]domain.Grade, error) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+
+	grades, ok := r.grades[restaurantID]
+	if !ok {
+		return nil, usecase.ErrRestaurantNotFound
+	}
+
+	return append([]domain.Grade(nil), grades...), nil
 }
 
 func (r *Repository) ListRoles(_ context.Context, restaurantID string) ([]domain.Role, error) {
@@ -168,6 +199,14 @@ func (r *Repository) AssignStaffRole(_ context.Context, member domain.StaffMembe
 		if existing.UserID == member.UserID {
 			member.ID = existing.ID
 			member.CreatedAt = existing.CreatedAt
+			member.GradeID = existing.GradeID
+			member.GradeName = existing.GradeName
+			member.Username = existing.Username
+			member.PasswordHash = existing.PasswordHash
+			member.RegisteredAt = existing.RegisteredAt
+			if member.UpdatedAt.IsZero() {
+				member.UpdatedAt = time.Now().UTC()
+			}
 			members[index] = member
 			r.staff[member.RestaurantID] = members
 			return member, nil
@@ -178,6 +217,156 @@ func (r *Repository) AssignStaffRole(_ context.Context, member domain.StaffMembe
 	return member, nil
 }
 
+func (r *Repository) GetInitialAdmin(_ context.Context, restaurantID string) (domain.StaffMember, error) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+
+	if _, ok := r.restaurants[restaurantID]; !ok {
+		return domain.StaffMember{}, usecase.ErrRestaurantNotFound
+	}
+
+	adminRoleID := restaurantID + "_role_admin"
+	for _, member := range r.staff[restaurantID] {
+		if member.RoleID == adminRoleID {
+			return member, nil
+		}
+	}
+
+	return domain.StaffMember{}, usecase.ErrRestaurantStaffNotFound
+}
+
+func (r *Repository) CreateRegistrationCode(_ context.Context, code domain.RegistrationCode) (domain.RegistrationCode, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	if _, ok := r.restaurants[code.RestaurantID]; !ok {
+		return domain.RegistrationCode{}, usecase.ErrRestaurantNotFound
+	}
+
+	r.registrationCodes[code.ID] = code
+	return code, nil
+}
+
+func (r *Repository) GetRegistrationCode(_ context.Context, restaurantID string, codeHash string, purpose string, now time.Time) (domain.RegistrationCode, error) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+
+	for _, code := range r.registrationCodes {
+		if code.RestaurantID == restaurantID && code.CodeHash == codeHash && code.Purpose == purpose && code.IsUsable(now) {
+			return code, nil
+		}
+	}
+
+	return domain.RegistrationCode{}, usecase.ErrRegistrationCodeInvalid
+}
+
+func (r *Repository) MarkRegistrationCodeUsed(_ context.Context, codeID string, usedAt time.Time) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	code, ok := r.registrationCodes[codeID]
+	if !ok {
+		return usecase.ErrRegistrationCodeInvalid
+	}
+
+	code.UsedAt = &usedAt
+	r.registrationCodes[codeID] = code
+	return nil
+}
+
+func (r *Repository) RegisterStaff(_ context.Context, member domain.StaffMember) (domain.StaffMember, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	if _, ok := r.restaurants[member.RestaurantID]; !ok {
+		return domain.StaffMember{}, usecase.ErrRestaurantNotFound
+	}
+	if err := r.ensureUniqueCredentials(member); err != nil {
+		return domain.StaffMember{}, err
+	}
+
+	members := r.staff[member.RestaurantID]
+	for index, existing := range members {
+		if existing.ID == member.ID {
+			member.UserID = existing.UserID
+			member.RoleID = existing.RoleID
+			member.GradeID = existing.GradeID
+			member.GradeName = existing.GradeName
+			member.FirstName = existing.FirstName
+			member.LastName = existing.LastName
+			member.CreatedAt = existing.CreatedAt
+			members[index] = member
+			r.staff[member.RestaurantID] = members
+			return member, nil
+		}
+	}
+
+	return domain.StaffMember{}, usecase.ErrRestaurantStaffNotFound
+}
+
+func (r *Repository) CreateStaffUser(_ context.Context, member domain.StaffMember) (domain.StaffMember, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	if _, ok := r.restaurants[member.RestaurantID]; !ok {
+		return domain.StaffMember{}, usecase.ErrRestaurantNotFound
+	}
+	if !r.roleExists(member.RestaurantID, member.RoleID) {
+		return domain.StaffMember{}, usecase.ErrRestaurantRoleNotFound
+	}
+	grade, ok := r.findGrade(member.RestaurantID, member.GradeID)
+	if !ok {
+		return domain.StaffMember{}, usecase.ErrRestaurantGradeNotFound
+	}
+	if err := r.ensureUniqueCredentials(member); err != nil {
+		return domain.StaffMember{}, err
+	}
+
+	member.GradeID = grade.ID
+	member.GradeName = grade.Name
+	r.staff[member.RestaurantID] = append(r.staff[member.RestaurantID], member)
+	return member, nil
+}
+
+func (r *Repository) GetStaffByPhone(_ context.Context, restaurantID string, phone string) (domain.StaffMember, error) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+
+	if _, ok := r.restaurants[restaurantID]; !ok {
+		return domain.StaffMember{}, usecase.ErrRestaurantNotFound
+	}
+
+	normalizedPhone := normalizeLookup(phone)
+	for _, member := range r.staff[restaurantID] {
+		if normalizeLookup(member.Phone) == normalizedPhone {
+			return member, nil
+		}
+	}
+
+	return domain.StaffMember{}, usecase.ErrInvalidCredentials
+}
+
+func (r *Repository) ensureUniqueCredentials(member domain.StaffMember) error {
+	phone := normalizeLookup(member.Phone)
+	username := normalizeLookup(member.Username)
+	for _, existing := range r.staff[member.RestaurantID] {
+		if existing.ID == member.ID {
+			continue
+		}
+		if phone != "" && normalizeLookup(existing.Phone) == phone {
+			return usecase.ErrRestaurantUserAlreadyExists
+		}
+		if username != "" && normalizeLookup(existing.Username) == username {
+			return usecase.ErrRestaurantUserAlreadyExists
+		}
+	}
+	return nil
+}
+
+func normalizeLookup(value string) string {
+	return strings.ToLower(strings.TrimSpace(value))
+}
+
 func (r *Repository) roleExists(restaurantID string, roleID string) bool {
 	for _, role := range r.roles[restaurantID] {
 		if role.ID == roleID {
@@ -185,6 +374,15 @@ func (r *Repository) roleExists(restaurantID string, roleID string) bool {
 		}
 	}
 	return false
+}
+
+func (r *Repository) findGrade(restaurantID string, gradeID string) (domain.Grade, bool) {
+	for _, grade := range r.grades[restaurantID] {
+		if grade.ID == gradeID || grade.Code == gradeID {
+			return grade, true
+		}
+	}
+	return domain.Grade{}, false
 }
 
 func defaultRoles(restaurantID string) []domain.Role {
@@ -241,6 +439,56 @@ func defaultRoles(restaurantID string) []domain.Role {
 				domain.PermissionOrdersManage,
 			},
 			IsSystem: true,
+		},
+	}
+}
+
+func defaultGrades(restaurantID string) []domain.Grade {
+	return []domain.Grade{
+		{
+			ID:           restaurantID + "_grade_owner",
+			RestaurantID: restaurantID,
+			Code:         "owner",
+			Name:         "Gerant",
+			Description:  "Responsable principal du restaurant.",
+			SortOrder:    10,
+			IsSystem:     true,
+		},
+		{
+			ID:           restaurantID + "_grade_manager",
+			RestaurantID: restaurantID,
+			Code:         "manager",
+			Name:         "Manager",
+			Description:  "Responsable operationnel.",
+			SortOrder:    20,
+			IsSystem:     true,
+		},
+		{
+			ID:           restaurantID + "_grade_cashier",
+			RestaurantID: restaurantID,
+			Code:         "cashier",
+			Name:         "Caissier",
+			Description:  "Gestion de caisse et encaissement.",
+			SortOrder:    30,
+			IsSystem:     true,
+		},
+		{
+			ID:           restaurantID + "_grade_waiter",
+			RestaurantID: restaurantID,
+			Code:         "waiter",
+			Name:         "Serveur",
+			Description:  "Service en salle.",
+			SortOrder:    40,
+			IsSystem:     true,
+		},
+		{
+			ID:           restaurantID + "_grade_kitchen",
+			RestaurantID: restaurantID,
+			Code:         "kitchen",
+			Name:         "Cuisine",
+			Description:  "Preparation en cuisine.",
+			SortOrder:    50,
+			IsSystem:     true,
 		},
 	}
 }
