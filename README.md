@@ -1,56 +1,64 @@
 # MEZANI Resto API
 
-Backend API for the MEZANI restauration module, built with Go and Gin.
+Backend API for the MEZANI restauration module, built with Go, Gin, PostgreSQL and GORM.
 
 ## Scope
 
-This first scaffold maps the main public API flows from the requirements:
+The API now covers the public ordering flows and the authenticated restaurant workspace:
 
 - restaurant menu consultation
-- table booking creation
-- online order creation
-- payment processing entrypoint
-- customer order status tracking
+- menu management and availability
+- table booking creation and workspace planning
+- idempotent online/POS order creation and kitchen status transitions
+- cash sessions, mixed CDF/USD payments and configurable CDF-per-USD rate
+- cash, M-Pesa, Airtel Money, Orange Money, card and bank-transfer tenders
+- customer debts and repayments
+- stock in local sale units (bottle, crate, glass, dose, portion, etc.)
+- losses, breakage, corrections and auditable reasons
+- daily operational summary and audit journal
 
-The current implementation defines the HTTP contracts and validation shape. Persistence, OAuth2, API key management storage, stock deduction, invoicing and real payment provider integrations are the next layers.
+Restaurant identity, staff, roles and registration codes are persisted in PostgreSQL. Menu, booking, order and local-operation repositories currently have in-memory implementations, so they must be replaced by PostgreSQL repositories before a multi-instance production deployment. Payment-provider execution, fiscal invoicing and automatic recipe-based stock deduction also remain integration work.
 
-## Clean Architecture
+## Architecture
 
-The project follows Clean Architecture principles:
+The project uses the same pragmatic, feature-oriented layout as `afya-api`. A business feature is one Go package, with files named by responsibility instead of nested technical layers:
 
 ```text
 cmd/api                          executable entrypoint
-internal/app                     composition root, wires use cases and adapters
+cmd/migrate                      SQL migration runner using the GORM connection
+internal/app                     composition root and route wiring
 internal/config                  environment configuration
-internal/modules                 bounded business modules
-internal/platform                technical infrastructure shared by adapters
+internal/bookings                booking feature
+internal/localops                Kinshasa cash, sales, stock, debt and audit feature
+internal/menu                    menu feature
+internal/orders                  order and realtime feature
+internal/payments                payment feature
+internal/restaurants             restaurant feature and GORM repository
+internal/platform                small shared technical helpers
 internal/shared                  cross-module business primitives
+pkg/database                     GORM/PostgreSQL connection
 docs/api                         OpenAPI contracts
 ```
 
-Each business module follows this layer structure:
+Typical module:
 
 ```text
-internal/modules/<module>/domain              enterprise/business entities
-internal/modules/<module>/usecase             application use cases and ports
-internal/modules/<module>/delivery/http       Gin HTTP adapter
-internal/modules/<module>/repository/<driver> persistence adapter, when needed
-internal/modules/<module>/module.go           public module factory
+internal/<feature>/
+  model.go
+  repository.go                only when persistence or cache is needed
+  service.go
+  handler.go
+  routes.go
 ```
 
-Dependency rule:
-
-```text
-domain <- usecase <- adapters
-```
-
-Inner layers do not import Gin, HTTP response helpers, databases or external SDKs. Use cases define the ports they need, and adapters implement those ports. This keeps future swaps simple: PostgreSQL repositories, payment providers, queues, cache, or module tests can be plugged in without changing business rules.
+`internal/app/router.go` creates repositories, services and handlers explicitly, then registers the routes. There are no module factories or one-struct-per-use-case layers. Repository interfaces remain only where they support a real alternative implementation, such as GORM versus the in-memory development repository.
 
 Current modules:
 
 ```text
 restaurants     SaaS establishments, roles and enabled activities
 bookings        table booking use case
+localops        local currencies, cash, mixed tenders, debt, stock and audit
 menu            menu listing with an in-memory repository adapter
 orders          order creation and order status use cases
 payments        payment processing entrypoint
@@ -72,13 +80,7 @@ go run ./cmd/migrate
 go run ./cmd/api
 ```
 
-Regenerate typed pgx queries after changing SQL:
-
-```powershell
-sqlc generate
-```
-
-`sqlc` config lives in [sqlc.yaml](sqlc.yaml). Restaurant queries live in [restaurants.sql](internal/modules/restaurants/repository/postgres/queries/restaurants.sql), and generated code is kept under [internal/modules/restaurants/repository/postgres/sqlc](internal/modules/restaurants/repository/postgres/sqlc).
+Schema changes are added as paired `.up.sql` and `.down.sql` files under `migrations/`. GORM is used for application queries and transactions; `AutoMigrate` is intentionally not used so production schema changes remain versioned and reviewable.
 
 Default server URL:
 
@@ -100,12 +102,12 @@ DATABASE_URL=postgres://postgres:postgres@localhost:5432/mezanidb?sslmode=disabl
 
 Adjust the username/password to match your PostgreSQL installation.
 
-## API key behavior
+## API key and restaurant JWT behavior
 
-Public integration routes accept `X-API-Key` when `API_KEYS` is configured.
+Customer/integration routes accept either `X-API-Key` or a restaurant access JWT. This lets the browser workspace use its scoped JWT without exposing an API key in a `NEXT_PUBLIC_*` variable.
 
 - `API_KEYS` empty: requests are allowed, useful for local development.
-- `API_KEYS=key1,key2`: requests must include one of those values in `X-API-Key`.
+- `API_KEYS=key1,key2`: requests must include a valid API key or a valid restaurant JWT matching `:restaurant_id`.
 
 ## Admin auth behavior
 
@@ -113,7 +115,7 @@ Back-office routes accept `Authorization: Bearer <token>` when `ADMIN_TOKENS` is
 
 - `ADMIN_TOKENS` empty: admin requests are allowed, useful for local development.
 - `ADMIN_TOKENS=token1,token2`: admin requests must include one of those bearer tokens.
-- Target production auth: OAuth2/JWT with RBAC.
+- The restaurant workspace uses short-lived JWTs and role guards; static admin tokens remain only for the separate SaaS administration audience.
 
 ## Platform owner auth behavior
 
@@ -142,6 +144,8 @@ RESTAURANT_REGISTRATION_CODE_TTL=15m
 - `GET /api/v1/restaurants/:restaurant_id/grades`: authenticated restaurant manager route for listing available staff grades/posts.
 - `POST /api/v1/restaurants/:restaurant_id/users`: authenticated restaurant manager route for adding users with `phone`, `password`, `first_name`, `last_name`, a controlled grade/post (`grade_id`, `grade` or `position`) and a role (`role` or `role_id`). The response includes JWT tokens for the created user.
 
+Default workspace roles include manager/admin, cashier, waiter, kitchen, bartender and stockkeeper. Route middleware always checks that the restaurant in the token matches the restaurant in the URL.
+
 ## Redis
 
 Redis can be enabled for cache and realtime features:
@@ -157,7 +161,7 @@ REDIS_CACHE_TTL=5m
 
 Current Redis-backed features:
 
-- menu cache through `internal/modules/menu/repository/rediscache`
+- menu cache through `internal/menu/repository.go`
 - order realtime events through Redis Pub/Sub
 - Server-Sent Events endpoint for clients
 
@@ -187,6 +191,32 @@ POST  /api/v1/admin/restaurants/:restaurant_id/staff
 PATCH /api/v1/admin/restaurants/:restaurant_id/orders/:order_id/status
 ```
 
+## Establishment workspace routes
+
+All routes below require an account JWT backed by an active establishment membership, or a deprecated restaurant-scoped JWT during the migration window. Role checks still apply.
+
+```text
+GET/PUT /api/v1/restaurants/:restaurant_id/local-settings
+GET      /api/v1/restaurants/:restaurant_id/cash-sessions
+POST     /api/v1/restaurants/:restaurant_id/cash-sessions/open
+GET      /api/v1/restaurants/:restaurant_id/cash-sessions/current
+POST     /api/v1/restaurants/:restaurant_id/cash-sessions/:cash_session_id/close
+GET/POST /api/v1/restaurants/:restaurant_id/sales
+GET      /api/v1/restaurants/:restaurant_id/stock
+POST     /api/v1/restaurants/:restaurant_id/stock/items
+POST     /api/v1/restaurants/:restaurant_id/stock/movements
+GET/POST /api/v1/restaurants/:restaurant_id/debts
+POST     /api/v1/restaurants/:restaurant_id/debts/:debt_id/payments
+GET      /api/v1/restaurants/:restaurant_id/audit
+GET      /api/v1/restaurants/:restaurant_id/daily-summary
+GET      /api/v1/restaurants/:restaurant_id/orders
+PATCH    /api/v1/restaurants/:restaurant_id/orders/:order_id/status
+GET      /api/v1/restaurants/:restaurant_id/table_bookings
+PATCH    /api/v1/restaurants/:restaurant_id/table_bookings/:booking_id/status
+POST     /api/v1/restaurants/:restaurant_id/menu/items
+PATCH    /api/v1/restaurants/:restaurant_id/menu/items/:item_id/availability
+```
+
 ## Platform owner routes
 
 ```text
@@ -198,10 +228,14 @@ POST  /api/v1/platform/restaurants/:restaurant_id/auth/registration-codes
 
 The API audiences are documented in [docs/architecture/api-audiences.md](docs/architecture/api-audiences.md).
 
+## Multi-establishment accounts
+
+The paid activation-key, subscription-plan, organization, membership and progressive-migration design is documented in [docs/architecture/multi-establishments.md](docs/architecture/multi-establishments.md). Apply `000004_multi_establishments` and `000005_subscription_plans` before deploying the corresponding MEZANI Admin frontend.
+
 ## Suggested next milestones
 
-1. Add PostgreSQL migrations and repositories for restaurants, menus, bookings and orders.
-2. Add OAuth2/JWT guards for back-office routes and scoped API keys for client websites.
-3. Add OpenAPI generation in CI.
-4. Integrate local payment providers behind a payment gateway interface.
-5. Add stock deduction and invoice generation after successful payment/order confirmation.
+1. Add migrations and GORM repositories for menus, bookings, orders and `localops`.
+2. Integrate M-Pesa, Airtel Money and Orange Money behind a payment-gateway interface with webhooks and idempotency.
+3. Add recipe-based stock deduction, invoice/receipt generation and printer adapters.
+4. Add OpenAPI generation and contract tests in CI.
+5. Add staff PIN unlock with attempt throttling and secure device enrollment.

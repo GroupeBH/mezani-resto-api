@@ -1,8 +1,8 @@
 openapi: 3.0.3
 info:
   title: MEZANI Resto API
-  version: 0.1.0
-  description: Initial public API contracts for the MEZANI restauration module.
+  version: 0.4.0
+  description: Public and authenticated restaurant-workspace contracts, adapted for Kinshasa operations.
 servers:
   - url: http://localhost:8080
 paths:
@@ -12,6 +12,214 @@ paths:
       responses:
         "200":
           description: Service is alive.
+  /api/v1/auth/activation/validate:
+    post:
+      summary: Validate a short-lived onboarding key
+      responses:
+        "200":
+          description: Key is active and matches the optional assigned identity.
+        "401":
+          description: Key is invalid, expired, revoked, used or assigned to another identity.
+  /api/v1/auth/register-with-activation-key:
+    post:
+      summary: Register or attach a user and open an account session
+      responses:
+        "201":
+          description: User, organization membership and account JWT created.
+        "403":
+          description: A plan-linked key does not correspond to a confirmed payment.
+  /api/v1/auth/login:
+    post:
+      summary: Open an organization account session without an establishment id
+      responses:
+        "200":
+          description: Account session and JWT pair.
+        "401":
+          description: Invalid credentials.
+  /api/v1/organizations/current:
+    get:
+      summary: Get the JWT organization and creation capability
+      security:
+        - AccountBearerAuth: []
+      responses:
+        "200":
+          description: Organization, caller membership, limits and establishment count.
+  /api/v1/subscription-plans:
+    get:
+      summary: List active paid plans available for onboarding or renewal
+      responses:
+        "200":
+          description: Plans with price, billing period and establishment quota.
+  /api/v1/subscription-checkouts:
+    post:
+      summary: Start a pending plan checkout without issuing an activation key
+      responses:
+        "201":
+          description: Pending checkout using the server-side plan price.
+        "409":
+          description: Plan is inactive or has no configured price.
+  /api/v1/subscriptions/current:
+    get:
+      summary: Get the current organization plan and entitlement
+      security:
+        - AccountBearerAuth: []
+      responses:
+        "200":
+          description: Subscription status, expiration and establishment quota.
+  /api/v1/subscriptions/activate:
+    post:
+      summary: Redeem a paid activation key for the current organization
+      security:
+        - AccountBearerAuth: []
+      responses:
+        "200":
+          description: Paid plan activated and quota updated.
+        "403":
+          description: Payment, identity, role or permission validation failed.
+  /api/v1/establishments:
+    get:
+      summary: List establishments accessible to the current user
+      security:
+        - AccountBearerAuth: []
+      responses:
+        "200":
+          description: Membership-filtered establishments.
+    post:
+      summary: Create an establishment in the current organization
+      security:
+        - AccountBearerAuth: []
+      responses:
+        "201":
+          description: Establishment and creator membership created atomically.
+        "403":
+          description: Missing establishment:create permission.
+        "409":
+          description: Organization limit reached or slug conflict.
+  /api/v1/establishments/{id}:
+    get:
+      summary: Get one authorized establishment
+      security:
+        - AccountBearerAuth: []
+      responses:
+        "200":
+          description: Establishment with caller role and permissions.
+        "403":
+          description: Caller is not a member.
+    patch:
+      summary: Update an authorized establishment
+      security:
+        - AccountBearerAuth: []
+      responses:
+        "200":
+          description: Establishment updated.
+    delete:
+      summary: Archive an establishment without deleting business data
+      security:
+        - AccountBearerAuth: []
+      responses:
+        "204":
+          description: Establishment archived.
+  /api/v1/establishments/{id}/members:
+    get:
+      summary: List establishment memberships
+      security:
+        - AccountBearerAuth: []
+      responses:
+        "200":
+          description: Establishment members.
+    post:
+      summary: Invite or attach a member
+      security:
+        - AccountBearerAuth: []
+      responses:
+        "201":
+          description: Membership created.
+  /api/v1/establishments/{id}/members/{membership_id}:
+    patch:
+      summary: Update a non-owner membership
+      security:
+        - AccountBearerAuth: []
+      responses:
+        "200":
+          description: Membership updated.
+    delete:
+      summary: Suspend a non-owner membership
+      security:
+        - AccountBearerAuth: []
+      responses:
+        "204":
+          description: Membership suspended.
+  /api/v1/platform/activation-keys:
+    post:
+      summary: Issue an activation key; the raw value is returned once
+      security:
+        - PlatformBearerAuth: []
+      responses:
+        "201":
+          description: Hashed activation key persisted.
+  /api/v1/platform/subscription-plans:
+    post:
+      summary: Create a configurable commercial plan
+      security:
+        - PlatformBearerAuth: []
+      responses:
+        "201":
+          description: Plan created.
+  /api/v1/platform/subscription-plans/{plan_id}:
+    patch:
+      summary: Configure price, quota, billing period or publication status
+      security:
+        - PlatformBearerAuth: []
+      responses:
+        "200":
+          description: Plan updated.
+  /api/v1/platform/subscription-checkouts/{checkout_id}/confirm:
+    post:
+      summary: Confirm a verified provider payment and issue the one-time activation key
+      security:
+        - PlatformBearerAuth: []
+      responses:
+        "200":
+          description: Checkout paid and raw activation key returned once to the trusted platform.
+        "409":
+          description: Checkout already confirmed or plan unavailable.
+  /api/v1/platform/activation-keys/{key_id}:
+    delete:
+      summary: Revoke an activation key
+      security:
+        - PlatformBearerAuth: []
+      responses:
+        "204":
+          description: Key revoked.
+  /api/v1/platform/organizations/{organization_id}:
+    patch:
+      summary: Suspend, reactivate or change the establishment limit of an organization
+      security:
+        - PlatformBearerAuth: []
+      parameters:
+        - name: organization_id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                status:
+                  type: string
+                  enum: [ACTIVE, SUSPENDED, TRIAL]
+                max_establishments:
+                  type: integer
+                  minimum: 0
+      responses:
+        "200":
+          description: Organization updated.
+        "404":
+          description: Organization not found.
   /api/v1/restaurants:
     get:
       summary: List active establishments for customer clients
@@ -58,10 +266,20 @@ paths:
         "200":
           description: Menu items.
   /api/v1/restaurants/{restaurant_id}/table_bookings:
+    get:
+      summary: List bookings for the restaurant workspace
+      security:
+        - RestaurantBearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/RestaurantID"
+      responses:
+        "200":
+          description: Restaurant bookings.
     post:
       summary: Create a table booking request
       security:
         - ApiKeyAuth: []
+        - RestaurantBearerAuth: []
       parameters:
         - $ref: "#/components/parameters/RestaurantID"
       requestBody:
@@ -76,10 +294,20 @@ paths:
         "400":
           description: Invalid request.
   /api/v1/restaurants/{restaurant_id}/orders:
+    get:
+      summary: List operational orders
+      security:
+        - RestaurantBearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/RestaurantID"
+      responses:
+        "200":
+          description: Restaurant orders.
     post:
       summary: Create an online order
       security:
         - ApiKeyAuth: []
+        - RestaurantBearerAuth: []
       parameters:
         - $ref: "#/components/parameters/RestaurantID"
       requestBody:
@@ -98,6 +326,7 @@ paths:
       summary: Get customer order status
       security:
         - ApiKeyAuth: []
+        - RestaurantBearerAuth: []
       parameters:
         - $ref: "#/components/parameters/RestaurantID"
         - name: order_id
@@ -108,12 +337,40 @@ paths:
       responses:
         "200":
           description: Order status.
+    patch:
+      summary: Update an operational order status
+      security:
+        - RestaurantBearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/RestaurantID"
+        - name: order_id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status:
+                  type: string
+                  enum: [preparing, ready, served, cancelled]
+                message:
+                  type: string
+      responses:
+        "200":
+          description: Updated order event.
   /api/v1/restaurants/{restaurant_id}/orders/{order_id}/events:
     get:
       summary: Stream realtime order events
       description: Server-Sent Events stream backed by Redis Pub/Sub when Redis is enabled.
       security:
         - ApiKeyAuth: []
+        - RestaurantBearerAuth: []
       parameters:
         - $ref: "#/components/parameters/RestaurantID"
         - name: order_id
@@ -130,6 +387,147 @@ paths:
                 type: string
         "503":
           description: Realtime is not configured.
+  /api/v1/restaurants/{restaurant_id}/table_bookings/{booking_id}/status:
+    patch:
+      summary: Confirm, seat, complete or cancel a booking
+      security:
+        - RestaurantBearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/RestaurantID"
+        - name: booking_id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status:
+                  type: string
+                  enum: [confirmed, seated, completed, cancelled]
+      responses:
+        "200":
+          description: Updated booking.
+  /api/v1/restaurants/{restaurant_id}/local-settings:
+    get:
+      summary: Get Kinshasa currency and payment settings
+      security:
+        - RestaurantBearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/RestaurantID"
+      responses:
+        "200":
+          description: Local settings.
+    put:
+      summary: Update Kinshasa currency and payment settings
+      security:
+        - RestaurantBearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/RestaurantID"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LocalSettings"
+      responses:
+        "200":
+          description: Updated local settings.
+  /api/v1/restaurants/{restaurant_id}/cash-sessions:
+    get:
+      summary: List cash sessions
+      security:
+        - RestaurantBearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/RestaurantID"
+      responses:
+        "200":
+          description: Cash sessions.
+  /api/v1/restaurants/{restaurant_id}/cash-sessions/open:
+    post:
+      summary: Open a CDF/USD cash session
+      security:
+        - RestaurantBearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/RestaurantID"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [opening_balance]
+              properties:
+                opening_balance:
+                  $ref: "#/components/schemas/MoneyBalance"
+      responses:
+        "201":
+          description: Cash session opened.
+  /api/v1/restaurants/{restaurant_id}/sales:
+    get:
+      summary: List recorded sales
+      security:
+        - RestaurantBearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/RestaurantID"
+      responses:
+        "200":
+          description: Sales.
+    post:
+      summary: Record a mixed-currency sale
+      security:
+        - RestaurantBearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/RestaurantID"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RecordSaleRequest"
+      responses:
+        "201":
+          description: Sale and optional debt recorded.
+  /api/v1/restaurants/{restaurant_id}/stock:
+    get:
+      summary: List stock items and movements
+      security:
+        - RestaurantBearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/RestaurantID"
+      responses:
+        "200":
+          description: Stock state.
+  /api/v1/restaurants/{restaurant_id}/debts:
+    get:
+      summary: List customer debts
+      security:
+        - RestaurantBearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/RestaurantID"
+      responses:
+        "200":
+          description: Customer debts.
+  /api/v1/restaurants/{restaurant_id}/daily-summary:
+    get:
+      summary: Get daily sales, cash, debt and stock summary
+      security:
+        - RestaurantBearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/RestaurantID"
+        - name: date
+          in: query
+          schema:
+            type: string
+            format: date
+      responses:
+        "200":
+          description: Daily operational summary.
   /api/v1/restaurants/{restaurant_id}/auth/register:
     post:
       summary: Register a restaurant manager with a one-time code
@@ -460,6 +858,10 @@ components:
       type: http
       scheme: bearer
       bearerFormat: JWT
+    AccountBearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
   parameters:
     RestaurantID:
       name: restaurant_id
@@ -470,7 +872,7 @@ components:
   schemas:
     GuestDetails:
       type: object
-      required: [first_name, last_name, email, phone]
+      required: [first_name, last_name, phone]
       properties:
         first_name:
           type: string
@@ -491,6 +893,8 @@ components:
         time:
           type: string
           example: "19:30"
+        table_number:
+          type: string
         number_of_guests:
           type: integer
           minimum: 1
@@ -691,6 +1095,8 @@ components:
               quantity:
                 type: integer
                 minimum: 1
+              note:
+                type: string
         order_type:
           type: string
           enum: [delivery, pickup, table_order]
@@ -698,8 +1104,87 @@ components:
           type: string
         table_number:
           type: string
+        client_order_id:
+          type: string
         guest_details:
           $ref: "#/components/schemas/GuestDetails"
+    MoneyBalance:
+      type: object
+      properties:
+        cdf:
+          type: number
+          minimum: 0
+        usd:
+          type: number
+          minimum: 0
+    LocalSettings:
+      type: object
+      required: [timezone, primary_currency, accepted_currencies, cdf_per_usd, payment_methods, mobile_money_providers]
+      properties:
+        commune:
+          type: string
+        quarter:
+          type: string
+        timezone:
+          type: string
+          example: Africa/Kinshasa
+        primary_currency:
+          type: string
+          enum: [CDF, USD]
+        accepted_currencies:
+          type: array
+          items:
+            type: string
+            enum: [CDF, USD]
+        cdf_per_usd:
+          type: number
+          example: 2800
+        payment_methods:
+          type: array
+          items:
+            type: string
+        mobile_money_providers:
+          type: array
+          items:
+            type: string
+            enum: [mpesa, airtel_money, orange_money]
+    RecordSaleRequest:
+      type: object
+      required: [cash_session_id, total_amount, total_currency, tenders]
+      properties:
+        cash_session_id:
+          type: string
+        order_id:
+          type: string
+        idempotency_key:
+          type: string
+        total_amount:
+          type: number
+          exclusiveMinimum: true
+          minimum: 0
+        total_currency:
+          type: string
+          enum: [CDF, USD]
+        cdf_per_usd:
+          type: number
+        tenders:
+          type: array
+          items:
+            type: object
+            required: [method, currency, amount]
+            properties:
+              method:
+                type: string
+                enum: [cash, mobile_money, card, bank_transfer]
+              currency:
+                type: string
+                enum: [CDF, USD]
+              amount:
+                type: number
+              provider:
+                type: string
+              reference:
+                type: string
     ProcessPaymentRequest:
       type: object
       required: [amount, payment_method]

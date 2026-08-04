@@ -1,92 +1,47 @@
-# Clean Architecture and Module Boundaries
+# Feature-oriented architecture
 
-MEZANI Resto is organized as independent business modules. Each module owns its domain, use cases and adapters.
+MEZANI Resto follows the pragmatic module shape used by `afya-api`: one package per business feature, with a small and predictable set of files.
 
-## Dependency Rule
-
-```text
-domain <- usecase <- adapters <- app
-```
-
-Allowed dependencies:
-
-- `domain` imports only standard library or shared business primitives.
-- `usecase` imports `domain` and shared business primitives.
-- `delivery/http` imports Gin, HTTP helpers and use cases.
-- `repository/<driver>` imports database/client libraries and implements use case ports.
-- `realtime/<driver>` imports broker/client libraries and implements use case event ports.
-- `internal/app` wires modules together.
-
-Forbidden dependencies:
-
-- `domain` must not import Gin, SQL drivers, HTTP helpers or platform packages.
-- `usecase` must not import Gin, SQL drivers, HTTP helpers or concrete infrastructure.
-- one module must not reach into another module's repository or delivery package.
-
-## Module Shape
+## Module shape
 
 ```text
-internal/modules/<module>/
-  module.go                     public module factory
-  domain/                       entities, value objects, constants
-  usecase/                      application use cases and ports
-  delivery/http/                Gin adapter
-  repository/<driver>/          persistence adapter, optional
-  realtime/<driver>/            realtime adapter, optional
+internal/<feature>/
+  model.go          entities, constants and simple model behavior
+  repository.go     persistence/cache implementation, when needed
+  service.go        validation and business workflows
+  handler.go        Gin request/response mapping
+  routes.go         route declarations only
 ```
 
-## Public Module Factory
+Small technical variants stay in the same package and receive explicit names. For example, `restaurants` exposes `GORMRepository` and `MemoryRepository`, while `orders` exposes `RedisEventBus`.
 
-Each module exposes a small factory from its root package:
+## Composition
+
+`internal/app/router.go` is the composition root. It creates each repository, service and handler directly and then calls the feature's route registration functions. Avoid module factories and dependency structs that only forward constructor arguments.
 
 ```go
-menu.NewPublicModule(menu.Dependencies{Logger: logger})
+repo := restaurants.NewGORMRepository(db)
+service := restaurants.NewService(repo, ids, hasher, registrationTTL)
+handler := restaurants.NewHandler(service, tokens, logger)
+restaurants.RegisterClientRoutes(client, handler)
 ```
 
-The app layer should import only module root packages:
+## Persistence
 
-```go
-internal/modules/menu
-internal/modules/orders
-internal/modules/payments
-```
+- GORM is the application ORM.
+- Versioned SQL files in `migrations/` remain the schema source of truth.
+- Do not call `AutoMigrate` from the API process.
+- Keep database record types private to `repository.go` when the table shape differs from the public model.
+- Add a repository interface only when another implementation exists or is needed for tests/local development.
 
-It should not import:
+## Adding a feature
 
-```go
-internal/modules/menu/delivery/http
-internal/modules/menu/usecase
-internal/modules/menu/repository/memory
-```
+1. Create `internal/<feature>`.
+2. Add `model.go`, `service.go`, `handler.go` and `routes.go`.
+3. Add `repository.go` only if the feature persists or caches data.
+4. Wire constructors and routes explicitly in `internal/app/router.go`.
+5. Keep Go files at the feature root; the architecture test rejects nested business packages.
 
-That keeps the details of each module hidden and makes it easy to replace adapters later.
+## Route audiences
 
-## Adding a New Module
-
-1. Create `internal/modules/<module>/domain`.
-2. Add use cases in `internal/modules/<module>/usecase`.
-3. Define ports in the use case package when persistence or external APIs are needed.
-4. Implement adapters under `delivery/http`, `repository/postgres`, `gateway/<provider>`, etc.
-5. Expose only a root `NewPublicModule` or `NewBackOfficeModule` function from `module.go`.
-6. Register the module in `internal/app/router.go` as a client module, admin module, or both.
-
-## Redis Usage
-
-Redis is treated as infrastructure, never as a domain dependency.
-
-- cache is implemented as repository decorators, for example `menu/repository/rediscache`
-- realtime is implemented through use case event ports and adapters, for example `orders/realtime/redispubsub`
-- `internal/app` creates the Redis client once and passes it to module root factories
-
-## Client vs Admin Modules
-
-The same business module can expose different route sets for different clients.
-
-Example:
-
-```go
-orders.NewClientModule(...)
-orders.NewAdminModule(...)
-```
-
-Client routes are mounted under `/api/v1` and protected by API keys. Restaurant admin routes are mounted under `/api/v1/admin` and protected by restaurant-admin bearer auth until OAuth2/JWT/RBAC is integrated. MEZANI platform-owner routes are mounted under `/api/v1/platform` and use a separate platform bearer token.
+The same handler can be mounted in more than one audience group through explicit functions such as `RegisterClientRoutes`, `RegisterAdminRoutes` and `RegisterPlatformRoutes`. Client routes live under `/api/v1`, admin routes under `/api/v1/admin`, platform-owner routes under `/api/v1/platform`, and restaurant workspace routes use restaurant JWT authentication.

@@ -38,6 +38,10 @@ func Forbidden(c *gin.Context, message string) {
 	c.JSON(http.StatusForbidden, ErrorResponse{Error: message})
 }
 
+func Conflict(c *gin.Context, message string) {
+	c.JSON(http.StatusConflict, ErrorResponse{Error: message})
+}
+
 func NotFound(c *gin.Context, message string) {
 	c.JSON(http.StatusNotFound, ErrorResponse{Error: message})
 }

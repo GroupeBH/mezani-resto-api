@@ -10,10 +10,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
+	"gorm.io/gorm"
 
 	"mezani-resto-api/internal/config"
-	"mezani-resto-api/internal/platform/postgres"
+	"mezani-resto-api/pkg/database"
 )
 
 func main() {
@@ -28,12 +28,17 @@ func main() {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
-	pool, err := postgres.NewPool(ctx, cfg.DatabaseURL)
+	db, err := database.OpenPostgres(ctx, cfg.DatabaseURL)
 	if err != nil {
 		logger.Error("connect postgres", "error", err)
 		os.Exit(1)
 	}
-	defer pool.Close()
+	sqlDB, err := db.DB()
+	if err != nil {
+		logger.Error("get postgres connection", "error", err)
+		os.Exit(1)
+	}
+	defer func() { _ = sqlDB.Close() }()
 
 	files, err := migrationFiles("migrations")
 	if err != nil {
@@ -41,12 +46,12 @@ func main() {
 		os.Exit(1)
 	}
 
-	if _, err := pool.Exec(ctx, `
+	if err := db.WithContext(ctx).Exec(`
 		CREATE TABLE IF NOT EXISTS schema_migrations (
 			version TEXT PRIMARY KEY,
 			applied_at TIMESTAMPTZ NOT NULL DEFAULT now()
 		)
-	`); err != nil {
+	`).Error; err != nil {
 		logger.Error("ensure schema_migrations", "error", err)
 		os.Exit(1)
 	}
@@ -54,7 +59,7 @@ func main() {
 	for _, file := range files {
 		version := migrationVersion(file)
 
-		applied, err := isApplied(ctx, pool, version)
+		applied, err := isApplied(ctx, db, version)
 		if err != nil {
 			logger.Error("check migration", "version", version, "error", err)
 			os.Exit(1)
@@ -70,26 +75,16 @@ func main() {
 			os.Exit(1)
 		}
 
-		tx, err := pool.Begin(ctx)
-		if err != nil {
-			logger.Error("begin migration", "version", version, "error", err)
-			os.Exit(1)
-		}
-
-		if _, err := tx.Exec(ctx, string(sql)); err != nil {
-			_ = tx.Rollback(ctx)
-			logger.Error("apply migration", "version", version, "error", err)
-			os.Exit(1)
-		}
-
-		if _, err := tx.Exec(ctx, `INSERT INTO schema_migrations (version) VALUES ($1)`, version); err != nil {
-			_ = tx.Rollback(ctx)
-			logger.Error("record migration", "version", version, "error", err)
-			os.Exit(1)
-		}
-
-		if err := tx.Commit(ctx); err != nil {
-			logger.Error("commit migration", "version", version, "error", err)
+		if err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+			if err := tx.Exec(string(sql)).Error; err != nil {
+				return fmt.Errorf("apply migration: %w", err)
+			}
+			if err := tx.Exec(`INSERT INTO schema_migrations (version) VALUES (?)`, version).Error; err != nil {
+				return fmt.Errorf("record migration: %w", err)
+			}
+			return nil
+		}); err != nil {
+			logger.Error("migrate", "version", version, "error", err)
 			os.Exit(1)
 		}
 
@@ -120,9 +115,9 @@ func migrationVersion(file string) string {
 	return strings.TrimSuffix(name, ".up.sql")
 }
 
-func isApplied(ctx context.Context, db *pgxpool.Pool, version string) (bool, error) {
+func isApplied(ctx context.Context, db *gorm.DB, version string) (bool, error) {
 	var applied bool
-	if err := db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE version = $1)`, version).Scan(&applied); err != nil {
+	if err := db.WithContext(ctx).Raw(`SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE version = ?)`, version).Scan(&applied).Error; err != nil {
 		return false, fmt.Errorf("query schema_migrations: %w", err)
 	}
 	return applied, nil

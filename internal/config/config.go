@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"log/slog"
 	"os"
 	"strconv"
@@ -72,6 +73,13 @@ func Load() Config {
 
 func (c Config) HTTPAddr() string {
 	return c.HTTPHost + ":" + c.HTTPPort
+}
+
+func (c Config) Validate() error {
+	if strings.EqualFold(strings.TrimSpace(c.AppEnv), "production") && strings.TrimSpace(c.RestaurantAuth.JWTSecret) == "" {
+		return errors.New("JWT_SECRET is required in production")
+	}
+	return nil
 }
 
 func env(key string, fallback string) string {

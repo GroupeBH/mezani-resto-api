@@ -15,6 +15,10 @@ func main() {
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{
 		Level: cfg.LogLevel,
 	}))
+	if err := cfg.Validate(); err != nil {
+		logger.Error("invalid production configuration", "error", err)
+		os.Exit(1)
+	}
 
 	router := app.NewRouter(cfg, logger)
 

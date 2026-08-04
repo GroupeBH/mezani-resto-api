@@ -2,6 +2,7 @@ package id
 
 import (
 	"fmt"
+	"sync/atomic"
 	"time"
 )
 
@@ -11,6 +12,17 @@ type Generator interface {
 
 type TimestampGenerator struct{}
 
+var lastTimestamp atomic.Int64
+
 func (TimestampGenerator) New(prefix string) string {
-	return fmt.Sprintf("%s_%d", prefix, time.Now().UTC().UnixNano())
+	for {
+		next := time.Now().UTC().UnixNano()
+		previous := lastTimestamp.Load()
+		if next <= previous {
+			next = previous + 1
+		}
+		if lastTimestamp.CompareAndSwap(previous, next) {
+			return fmt.Sprintf("%s_%d", prefix, next)
+		}
+	}
 }
