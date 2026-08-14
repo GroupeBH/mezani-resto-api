@@ -58,6 +58,30 @@ paths:
           description: Pending checkout using the server-side plan price.
         "409":
           description: Plan is inactive or has no configured price.
+  /api/v1/dev/subscription-checkouts/{checkout_id}/simulate-payment:
+    post:
+      summary: Development-only sandbox payment confirmation
+      description: Enabled only outside production when PAYMENT_SANDBOX_ENABLED=true. Simulates a successful provider payment and returns the raw activation key once.
+      parameters:
+        - name: checkout_id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                provider_reference:
+                  type: string
+      responses:
+        "200":
+          description: Checkout paid in sandbox mode and activation key returned.
+        "404":
+          description: Sandbox route disabled or checkout not found.
   /api/v1/subscriptions/current:
     get:
       summary: Get the current organization plan and entitlement
@@ -214,6 +238,7 @@ paths:
                   enum: [ACTIVE, SUSPENDED, TRIAL]
                 max_establishments:
                   type: integer
+                  nullable: true
                   minimum: 0
       responses:
         "200":

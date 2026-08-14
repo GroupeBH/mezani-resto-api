@@ -12,7 +12,7 @@ func (r *MemoryRepository) ListSubscriptionPlans(_ context.Context) ([]Subscript
 	items := make([]SubscriptionPlan, 0)
 	for _, plan := range r.subscriptionPlans {
 		if plan.Status == StatusActive && plan.PriceAmountMinor > 0 {
-			items = append(items, plan)
+			items = append(items, cloneSubscriptionPlan(plan))
 		}
 	}
 	return items, nil
@@ -25,7 +25,7 @@ func (r *MemoryRepository) GetSubscriptionPlan(_ context.Context, planID string)
 	if !ok {
 		return SubscriptionPlan{}, ErrSubscriptionPlanNotFound
 	}
-	return plan, nil
+	return cloneSubscriptionPlan(plan), nil
 }
 
 func (r *MemoryRepository) CreateSubscriptionPlan(_ context.Context, plan SubscriptionPlan) (SubscriptionPlan, error) {
@@ -36,8 +36,8 @@ func (r *MemoryRepository) CreateSubscriptionPlan(_ context.Context, plan Subscr
 			return SubscriptionPlan{}, ErrConflict
 		}
 	}
-	r.subscriptionPlans[plan.ID] = plan
-	return plan, nil
+	r.subscriptionPlans[plan.ID] = cloneSubscriptionPlan(plan)
+	return cloneSubscriptionPlan(plan), nil
 }
 
 func (r *MemoryRepository) UpdateSubscriptionPlan(_ context.Context, planID string, input UpdateSubscriptionPlanInput, now time.Time) (SubscriptionPlan, error) {
@@ -62,8 +62,8 @@ func (r *MemoryRepository) UpdateSubscriptionPlan(_ context.Context, planID stri
 	if input.BillingPeriodMonths != nil {
 		plan.BillingPeriodMonths = *input.BillingPeriodMonths
 	}
-	if input.MaxEstablishments != nil {
-		plan.MaxEstablishments = *input.MaxEstablishments
+	if input.SetMaxEstablishments || input.MaxEstablishments != nil {
+		plan.MaxEstablishments = cloneInt(input.MaxEstablishments)
 	}
 	if input.Status != nil {
 		plan.Status = *input.Status
@@ -72,8 +72,8 @@ func (r *MemoryRepository) UpdateSubscriptionPlan(_ context.Context, planID stri
 		plan.SortOrder = *input.SortOrder
 	}
 	plan.UpdatedAt = now
-	r.subscriptionPlans[planID] = plan
-	return plan, nil
+	r.subscriptionPlans[planID] = cloneSubscriptionPlan(plan)
+	return cloneSubscriptionPlan(plan), nil
 }
 
 func (r *MemoryRepository) CreateSubscriptionCheckout(_ context.Context, checkout SubscriptionCheckout) (SubscriptionCheckout, error) {
@@ -111,8 +111,7 @@ func (r *MemoryRepository) ConfirmSubscriptionCheckout(_ context.Context, comman
 	key := command.ActivationKey
 	key.AssignedEmail, key.AssignedPhone = checkout.AssignedEmail, checkout.AssignedPhone
 	key.PlanID, key.CheckoutID = plan.ID, checkout.ID
-	limit := plan.MaxEstablishments
-	key.MaxEstablishments = &limit
+	key.MaxEstablishments = cloneInt(plan.MaxEstablishments)
 	r.activationKeys[key.KeyHash] = cloneActivationKey(key)
 	checkout.Status, checkout.ProviderReference, checkout.ActivationKeyID = StatusPaid, command.ProviderReference, key.ID
 	checkout.PaidAt, checkout.UpdatedAt, checkout.Plan = &command.Now, command.Now, plan
@@ -159,8 +158,7 @@ func (r *MemoryRepository) ActivateSubscription(_ context.Context, command Activ
 		return SubscriptionEntitlement{}, err
 	}
 	r.subscriptions[subscription.ID] = cloneOrganizationSubscription(subscription)
-	limit := plan.MaxEstablishments
-	organization.MaxEstablishments = &limit
+	organization.MaxEstablishments = cloneInt(plan.MaxEstablishments)
 	organization.UpdatedAt = command.Now
 	r.organizations[organization.ID] = cloneOrganization(organization)
 	key.OrganizationID = organization.ID
@@ -171,7 +169,7 @@ func (r *MemoryRepository) ActivateSubscription(_ context.Context, command Activ
 	key.UpdatedAt = command.Now
 	r.activationKeys[command.KeyHash] = cloneActivationKey(key)
 	expiresAt := subscription.CurrentPeriodEnd
-	return SubscriptionEntitlement{Subscription: &subscription, Plan: &plan, Status: StatusActive, MaxEstablishments: &limit, ExpiresAt: &expiresAt}, nil
+	return SubscriptionEntitlement{Subscription: &subscription, Plan: &plan, Status: StatusActive, MaxEstablishments: cloneInt(plan.MaxEstablishments), ExpiresAt: &expiresAt}, nil
 }
 
 func (r *MemoryRepository) activatePaidSubscription(organization Organization, key ActivationKey, subscriptionID string, now time.Time) (OrganizationSubscription, SubscriptionPlan, error) {
@@ -223,9 +221,8 @@ func (r *MemoryRepository) subscriptionEntitlement(organization Organization, no
 	if status == StatusActive && !now.Before(latest.CurrentPeriodEnd) {
 		status = StatusExpiredSubscription
 	}
-	limit := plan.MaxEstablishments
 	expiresAt := latest.CurrentPeriodEnd
-	return SubscriptionEntitlement{Subscription: latest, Plan: &plan, Status: status, MaxEstablishments: &limit, ExpiresAt: &expiresAt}
+	return SubscriptionEntitlement{Subscription: latest, Plan: &plan, Status: status, MaxEstablishments: cloneInt(plan.MaxEstablishments), ExpiresAt: &expiresAt}
 }
 
 func (r *MemoryRepository) subscriptionLimit(organization Organization, now time.Time) (*int, error) {

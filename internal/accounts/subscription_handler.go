@@ -1,6 +1,9 @@
 package accounts
 
 import (
+	"bytes"
+	"encoding/json"
+	"io"
 	"net/http"
 	"time"
 
@@ -16,7 +19,7 @@ type createSubscriptionPlanRequest struct {
 	PriceAmountMinor    int64  `json:"price_amount_minor"`
 	Currency            string `json:"currency"`
 	BillingPeriodMonths int    `json:"billing_period_months"`
-	MaxEstablishments   int    `json:"max_establishments"`
+	MaxEstablishments   *int   `json:"max_establishments"`
 	Status              string `json:"status"`
 	SortOrder           int    `json:"sort_order"`
 }
@@ -40,6 +43,10 @@ type createSubscriptionCheckoutRequest struct {
 }
 
 type confirmSubscriptionCheckoutRequest struct {
+	ProviderReference string `json:"provider_reference"`
+}
+
+type simulateSubscriptionPaymentRequest struct {
 	ProviderReference string `json:"provider_reference"`
 }
 
@@ -113,10 +120,25 @@ func (h *Handler) CreateSubscriptionPlan(c *gin.Context) {
 
 func (h *Handler) UpdateSubscriptionPlan(c *gin.Context) {
 	var body updateSubscriptionPlanRequest
+	maxEstablishmentsPresent, ok := jsonFieldPresent(c, "max_establishments")
+	if !ok {
+		return
+	}
 	if !bindJSON(c, &body) {
 		return
 	}
-	plan, err := h.service.UpdateSubscriptionPlan(c.Request.Context(), c.Param("plan_id"), UpdateSubscriptionPlanInput(body))
+	input := UpdateSubscriptionPlanInput{
+		Name:                 body.Name,
+		Description:          body.Description,
+		PriceAmountMinor:     body.PriceAmountMinor,
+		Currency:             body.Currency,
+		BillingPeriodMonths:  body.BillingPeriodMonths,
+		MaxEstablishments:    body.MaxEstablishments,
+		SetMaxEstablishments: maxEstablishmentsPresent,
+		Status:               body.Status,
+		SortOrder:            body.SortOrder,
+	}
+	plan, err := h.service.UpdateSubscriptionPlan(c.Request.Context(), c.Param("plan_id"), input)
 	if h.handleError(c, err, "update subscription plan") {
 		return
 	}
@@ -140,6 +162,34 @@ func (h *Handler) ConfirmSubscriptionCheckout(c *gin.Context) {
 	})
 }
 
+func (h *Handler) SimulateSubscriptionPayment(c *gin.Context) {
+	if !h.paymentSandbox {
+		httpx.NotFound(c, "payment sandbox is not enabled")
+		return
+	}
+	var body simulateSubscriptionPaymentRequest
+	if !bindOptionalJSON(c, &body) {
+		return
+	}
+	reference := body.ProviderReference
+	if reference == "" {
+		reference = "sandbox-" + c.Param("checkout_id")
+	}
+	confirmed, err := h.service.ConfirmSubscriptionCheckout(c.Request.Context(), c.Param("checkout_id"), ConfirmSubscriptionCheckoutInput{
+		ProviderReference: reference,
+	})
+	if h.handleError(c, err, "simulate subscription payment") {
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"mode":                      "sandbox",
+		"checkout":                  subscriptionCheckoutResponseFrom(confirmed.Checkout),
+		"plan":                      subscriptionPlanResponseFrom(confirmed.Plan),
+		"activation_key":            confirmed.Key.Key,
+		"activation_key_expires_at": confirmed.Key.ActivationKey.ExpiresAt,
+	})
+}
+
 type subscriptionPlanResponse struct {
 	ID                  string    `json:"id"`
 	Code                string    `json:"code"`
@@ -148,14 +198,14 @@ type subscriptionPlanResponse struct {
 	PriceAmountMinor    int64     `json:"price_amount_minor"`
 	Currency            string    `json:"currency"`
 	BillingPeriodMonths int       `json:"billing_period_months"`
-	MaxEstablishments   int       `json:"max_establishments"`
+	MaxEstablishments   *int      `json:"max_establishments"`
 	Status              string    `json:"status"`
 	CreatedAt           time.Time `json:"created_at"`
 	UpdatedAt           time.Time `json:"updated_at"`
 }
 
 func subscriptionPlanResponseFrom(item SubscriptionPlan) subscriptionPlanResponse {
-	return subscriptionPlanResponse{ID: item.ID, Code: item.Code, Name: item.Name, Description: item.Description, PriceAmountMinor: item.PriceAmountMinor, Currency: item.Currency, BillingPeriodMonths: item.BillingPeriodMonths, MaxEstablishments: item.MaxEstablishments, Status: item.Status, CreatedAt: item.CreatedAt, UpdatedAt: item.UpdatedAt}
+	return subscriptionPlanResponse{ID: item.ID, Code: item.Code, Name: item.Name, Description: item.Description, PriceAmountMinor: item.PriceAmountMinor, Currency: item.Currency, BillingPeriodMonths: item.BillingPeriodMonths, MaxEstablishments: cloneInt(item.MaxEstablishments), Status: item.Status, CreatedAt: item.CreatedAt, UpdatedAt: item.UpdatedAt}
 }
 
 type subscriptionCheckoutResponse struct {
@@ -188,4 +238,20 @@ func subscriptionEntitlementResponseFrom(item SubscriptionEntitlement) subscript
 		response.Plan = &plan
 	}
 	return response
+}
+
+func jsonFieldPresent(c *gin.Context, field string) (bool, bool) {
+	raw, err := io.ReadAll(c.Request.Body)
+	if err != nil {
+		httpx.BadRequest(c, "invalid request body", map[string]string{"body": err.Error()})
+		return false, false
+	}
+	c.Request.Body = io.NopCloser(bytes.NewReader(raw))
+	var payload map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		httpx.BadRequest(c, "invalid request body", map[string]string{"body": err.Error()})
+		return false, false
+	}
+	_, ok := payload[field]
+	return ok, true
 }

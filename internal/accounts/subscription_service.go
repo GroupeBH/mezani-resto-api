@@ -15,20 +15,21 @@ type CreateSubscriptionPlanInput struct {
 	PriceAmountMinor    int64
 	Currency            string
 	BillingPeriodMonths int
-	MaxEstablishments   int
+	MaxEstablishments   *int
 	Status              string
 	SortOrder           int
 }
 
 type UpdateSubscriptionPlanInput struct {
-	Name                *string
-	Description         *string
-	PriceAmountMinor    *int64
-	Currency            *string
-	BillingPeriodMonths *int
-	MaxEstablishments   *int
-	Status              *string
-	SortOrder           *int
+	Name                 *string
+	Description          *string
+	PriceAmountMinor     *int64
+	Currency             *string
+	BillingPeriodMonths  *int
+	MaxEstablishments    *int
+	SetMaxEstablishments bool
+	Status               *string
+	SortOrder            *int
 }
 
 type CreateSubscriptionCheckoutInput struct {
@@ -122,8 +123,9 @@ func (s *Service) UpdateSubscriptionPlan(ctx context.Context, planID string, inp
 	if input.BillingPeriodMonths != nil {
 		effective.BillingPeriodMonths = *input.BillingPeriodMonths
 	}
-	if input.MaxEstablishments != nil {
-		effective.MaxEstablishments = *input.MaxEstablishments
+	if input.SetMaxEstablishments || input.MaxEstablishments != nil {
+		effective.MaxEstablishments = input.MaxEstablishments
+		input.SetMaxEstablishments = true
 	}
 	if input.Status != nil {
 		effective.Status = *input.Status
@@ -247,7 +249,7 @@ func validateSubscriptionPlan(input CreateSubscriptionPlanInput) validation.Erro
 	if input.BillingPeriodMonths <= 0 {
 		details.Add("billing_period_months", "billing period must be positive")
 	}
-	if input.MaxEstablishments <= 0 {
+	if input.MaxEstablishments != nil && *input.MaxEstablishments <= 0 {
 		details.Add("max_establishments", "max establishments must be positive")
 	}
 	if input.Status != StatusActive && input.Status != StatusInactive {

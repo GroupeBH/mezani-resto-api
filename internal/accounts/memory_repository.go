@@ -21,12 +21,38 @@ type MemoryRepository struct {
 }
 
 func NewMemoryRepository() *MemoryRepository {
-	return &MemoryRepository{
+	repository := &MemoryRepository{
 		users: make(map[string]User), organizations: make(map[string]Organization),
 		organizationMemberships: make(map[string]OrganizationMembership), establishments: make(map[string]Establishment),
 		memberships: make(map[string]EstablishmentMembership), activationKeys: make(map[string]ActivationKey),
 		subscriptionPlans: make(map[string]SubscriptionPlan), subscriptionCheckouts: make(map[string]SubscriptionCheckout),
 		subscriptions: make(map[string]OrganizationSubscription),
+	}
+	repository.seedDefaultSubscriptionPlans(time.Now().UTC())
+	return repository
+}
+
+func (r *MemoryRepository) seedDefaultSubscriptionPlans(now time.Time) {
+	liteLimit := 1
+	standardLimit := 3
+	for _, plan := range []SubscriptionPlan{
+		{
+			ID: "plan_lite", Code: "LITE", Name: "MEZANI Lite", Description: "10 USD/month for one establishment.",
+			PriceAmountMinor: 1000, Currency: "USD", BillingPeriodMonths: 1, MaxEstablishments: &liteLimit,
+			Status: StatusActive, SortOrder: 10, CreatedAt: now, UpdatedAt: now,
+		},
+		{
+			ID: "plan_standard", Code: "STANDARD", Name: "MEZANI Standard", Description: "30 USD/month for up to three establishments.",
+			PriceAmountMinor: 3000, Currency: "USD", BillingPeriodMonths: 1, MaxEstablishments: &standardLimit,
+			Status: StatusActive, SortOrder: 20, CreatedAt: now, UpdatedAt: now,
+		},
+		{
+			ID: "plan_pro", Code: "PRO", Name: "MEZANI Pro", Description: "100 USD/month for unlimited establishments.",
+			PriceAmountMinor: 10000, Currency: "USD", BillingPeriodMonths: 1, MaxEstablishments: nil,
+			Status: StatusActive, SortOrder: 30, CreatedAt: now, UpdatedAt: now,
+		},
+	} {
+		r.subscriptionPlans[plan.ID] = cloneSubscriptionPlan(plan)
 	}
 }
 
@@ -169,8 +195,7 @@ func (r *MemoryRepository) Register(_ context.Context, command RegisterCommand) 
 			return Registration{}, err
 		}
 		r.subscriptions[subscription.ID] = cloneOrganizationSubscription(subscription)
-		limit := plan.MaxEstablishments
-		organization.MaxEstablishments = &limit
+		organization.MaxEstablishments = cloneInt(plan.MaxEstablishments)
 		r.organizations[organization.ID] = cloneOrganization(organization)
 	}
 
@@ -543,6 +568,10 @@ func cloneActivationKey(item ActivationKey) ActivationKey {
 		copy := *item.ExpiresAt
 		item.ExpiresAt = &copy
 	}
+	return item
+}
+func cloneSubscriptionPlan(item SubscriptionPlan) SubscriptionPlan {
+	item.MaxEstablishments = cloneInt(item.MaxEstablishments)
 	return item
 }
 func cloneEstablishment(item Establishment) Establishment {

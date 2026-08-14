@@ -57,8 +57,8 @@ func (r *GORMRepository) UpdateSubscriptionPlan(ctx context.Context, planID stri
 	if input.BillingPeriodMonths != nil {
 		updates["billing_period_months"] = *input.BillingPeriodMonths
 	}
-	if input.MaxEstablishments != nil {
-		updates["max_establishments"] = *input.MaxEstablishments
+	if input.SetMaxEstablishments || input.MaxEstablishments != nil {
+		updates["max_establishments"] = input.MaxEstablishments
 	}
 	if input.Status != nil {
 		updates["status"] = *input.Status
@@ -111,8 +111,7 @@ func (r *GORMRepository) ConfirmSubscriptionCheckout(ctx context.Context, comman
 		key.AssignedPhone = checkoutRecord.AssignedPhone
 		key.PlanID = plan.ID
 		key.CheckoutID = checkoutRecord.ID
-		limit := plan.MaxEstablishments
-		key.MaxEstablishments = &limit
+		key.MaxEstablishments = cloneInt(plan.MaxEstablishments)
 		if err := tx.Create(newActivationKeyRecord(key)).Error; err != nil {
 			return conflictError(err)
 		}
@@ -180,9 +179,8 @@ func (r *GORMRepository) ActivateSubscription(ctx context.Context, command Activ
 		if err := consumeActivationKey(tx, &keyRecord, command.OrganizationID, command.Now); err != nil {
 			return err
 		}
-		limit := plan.MaxEstablishments
 		expiresAt := subscription.CurrentPeriodEnd
-		entitlement = SubscriptionEntitlement{Subscription: &subscription, Plan: &plan, Status: subscription.Status, MaxEstablishments: &limit, ExpiresAt: &expiresAt}
+		entitlement = SubscriptionEntitlement{Subscription: &subscription, Plan: &plan, Status: subscription.Status, MaxEstablishments: cloneInt(plan.MaxEstablishments), ExpiresAt: &expiresAt}
 		return nil
 	})
 	return entitlement, err
@@ -260,9 +258,8 @@ func subscriptionEntitlement(db *gorm.DB, organization Organization, now time.Ti
 	if status == StatusActive && !now.Before(subscription.CurrentPeriodEnd) {
 		status = StatusExpiredSubscription
 	}
-	limit := plan.MaxEstablishments
 	expiresAt := subscription.CurrentPeriodEnd
-	return SubscriptionEntitlement{Subscription: &subscription, Plan: &plan, Status: status, MaxEstablishments: &limit, ExpiresAt: &expiresAt}, nil
+	return SubscriptionEntitlement{Subscription: &subscription, Plan: &plan, Status: status, MaxEstablishments: cloneInt(plan.MaxEstablishments), ExpiresAt: &expiresAt}, nil
 }
 
 func subscriptionLimit(tx *gorm.DB, organization Organization, now time.Time) (*int, error) {
@@ -284,7 +281,7 @@ type subscriptionPlanRecord struct {
 	PriceAmountMinor    int64
 	Currency            string
 	BillingPeriodMonths int
-	MaxEstablishments   int
+	MaxEstablishments   *int
 	Status              string
 	SortOrder           int
 	CreatedAt           time.Time

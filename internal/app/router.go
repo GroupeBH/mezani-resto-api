@@ -51,6 +51,9 @@ func NewRouter(cfg config.Config, logger *slog.Logger) *gin.Engine {
 	restaurantHandler := restaurants.NewHandler(restaurantService, restaurantTokenService, logger)
 	accountService := accounts.NewService(accountRepository, ids, password.BcryptHasher{})
 	accountHandler := accounts.NewHandler(accountService, restaurantTokenService, logger)
+	if cfg.PaymentSandbox.Enabled && cfg.AppEnv != "production" {
+		accountHandler.EnablePaymentSandbox()
+	}
 	authorizeEstablishment := func(ctx context.Context, userID, organizationID, establishmentID, permission string) (httpserver.EstablishmentGrant, error) {
 		access, err := accountService.AuthorizeEstablishment(ctx, userID, organizationID, establishmentID, permission)
 		if err != nil {
@@ -108,6 +111,11 @@ func NewRouter(cfg config.Config, logger *slog.Logger) *gin.Engine {
 	platform := api.Group("/platform", platformAuth)
 	restaurants.RegisterPlatformRoutes(platform, restaurantHandler)
 	accounts.RegisterPlatformRoutes(platform, accountHandler)
+
+	if cfg.PaymentSandbox.Enabled && cfg.AppEnv != "production" {
+		dev := api.Group("/dev")
+		accounts.RegisterDevRoutes(dev, accountHandler)
+	}
 
 	accountWorkspace := api.Group("", httpserver.AccountBearerAuth(restaurantTokenService))
 	accounts.RegisterAccountRoutes(accountWorkspace, accountHandler)

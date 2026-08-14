@@ -6,26 +6,45 @@ CREATE TABLE IF NOT EXISTS subscription_plans (
     price_amount_minor BIGINT NOT NULL DEFAULT 0,
     currency TEXT NOT NULL DEFAULT 'USD',
     billing_period_months INTEGER NOT NULL DEFAULT 1,
-    max_establishments INTEGER NOT NULL,
+    max_establishments INTEGER,
     status TEXT NOT NULL DEFAULT 'INACTIVE',
     sort_order INTEGER NOT NULL DEFAULT 0,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     CHECK (price_amount_minor >= 0),
     CHECK (billing_period_months > 0),
-    CHECK (max_establishments > 0)
+    CHECK (max_establishments IS NULL OR max_establishments > 0)
 );
 
--- Commercial templates only. Prices remain zero and plans remain inactive
--- until a trusted MEZANI operator configures them.
+ALTER TABLE subscription_plans
+    ALTER COLUMN max_establishments DROP NOT NULL;
+
+ALTER TABLE subscription_plans
+    DROP CONSTRAINT IF EXISTS subscription_plans_max_establishments_check;
+
+ALTER TABLE subscription_plans
+    ADD CONSTRAINT subscription_plans_max_establishments_check
+    CHECK (max_establishments IS NULL OR max_establishments > 0);
+
+-- Default MEZANI monthly plans. max_establishments = NULL means unlimited.
 INSERT INTO subscription_plans (
     id, code, name, description, price_amount_minor, currency,
     billing_period_months, max_establishments, status, sort_order
 ) VALUES
-    ('plan_lite', 'LITE', 'MEZANI Lite', 'Pour un petit bar, maquis, terrasse ou fast-food.', 0, 'USD', 1, 1, 'INACTIVE', 10),
-    ('plan_standard', 'STANDARD', 'MEZANI Standard', 'Pour un restaurant, bar structuré ou lounge.', 0, 'USD', 1, 3, 'INACTIVE', 20),
-    ('plan_pro', 'PRO', 'MEZANI Pro', 'Pour un groupe ou un établissement multi-sites.', 0, 'USD', 1, 10, 'INACTIVE', 30)
-ON CONFLICT (id) DO NOTHING;
+    ('plan_lite', 'LITE', 'MEZANI Lite', '10 USD/month for one establishment.', 1000, 'USD', 1, 1, 'ACTIVE', 10),
+    ('plan_standard', 'STANDARD', 'MEZANI Standard', '30 USD/month for up to three establishments.', 3000, 'USD', 1, 3, 'ACTIVE', 20),
+    ('plan_pro', 'PRO', 'MEZANI Pro', '100 USD/month for unlimited establishments.', 10000, 'USD', 1, NULL, 'ACTIVE', 30)
+ON CONFLICT (id) DO UPDATE SET
+    code = EXCLUDED.code,
+    name = EXCLUDED.name,
+    description = EXCLUDED.description,
+    price_amount_minor = EXCLUDED.price_amount_minor,
+    currency = EXCLUDED.currency,
+    billing_period_months = EXCLUDED.billing_period_months,
+    max_establishments = EXCLUDED.max_establishments,
+    status = EXCLUDED.status,
+    sort_order = EXCLUDED.sort_order,
+    updated_at = now();
 
 CREATE TABLE IF NOT EXISTS subscription_checkouts (
     id TEXT PRIMARY KEY,

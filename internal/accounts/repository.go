@@ -271,8 +271,7 @@ func (r *GORMRepository) Register(ctx context.Context, command RegisterCommand) 
 			if err != nil {
 				return err
 			}
-			limit := plan.MaxEstablishments
-			organization.MaxEstablishments = &limit
+			organization.MaxEstablishments = cloneInt(plan.MaxEstablishments)
 		}
 
 		if err := consumeActivationKey(tx, &keyRecord, organization.ID, command.Now); err != nil {

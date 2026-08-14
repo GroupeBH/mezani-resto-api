@@ -173,7 +173,7 @@ type SubscriptionPlan struct {
 	PriceAmountMinor    int64
 	Currency            string
 	BillingPeriodMonths int
-	MaxEstablishments   int
+	MaxEstablishments   *int
 	Status              string
 	SortOrder           int
 	CreatedAt           time.Time

@@ -21,13 +21,18 @@ type TokenService interface {
 }
 
 type Handler struct {
-	service *Service
-	tokens  TokenService
-	logger  *slog.Logger
+	service        *Service
+	tokens         TokenService
+	logger         *slog.Logger
+	paymentSandbox bool
 }
 
 func NewHandler(service *Service, tokens TokenService, logger *slog.Logger) *Handler {
 	return &Handler{service: service, tokens: tokens, logger: logger}
+}
+
+func (h *Handler) EnablePaymentSandbox() {
+	h.paymentSandbox = true
 }
 
 type validateActivationRequest struct {
@@ -446,6 +451,13 @@ func bindJSON(c *gin.Context, destination any) bool {
 		return false
 	}
 	return true
+}
+
+func bindOptionalJSON(c *gin.Context, destination any) bool {
+	if c.Request.Body == nil || c.Request.ContentLength == 0 {
+		return true
+	}
+	return bindJSON(c, destination)
 }
 
 func accountClaims(c *gin.Context) (jwt.AccountClaims, bool) {

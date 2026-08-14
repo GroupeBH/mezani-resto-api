@@ -232,6 +232,22 @@ The API audiences are documented in [docs/architecture/api-audiences.md](docs/ar
 
 The paid activation-key, subscription-plan, organization, membership and progressive-migration design is documented in [docs/architecture/multi-establishments.md](docs/architecture/multi-establishments.md). Apply `000004_multi_establishments` and `000005_subscription_plans` before deploying the corresponding MEZANI Admin frontend.
 
+Default monthly plans are active by default: `LITE` at 10 USD for 1 establishment, `STANDARD` at 30 USD for 3 establishments, and `PRO` at 100 USD with `max_establishments = null`, meaning unlimited establishments. Apply `000006_default_subscription_plans` on databases that already had the previous subscription migration.
+
+## Development payment sandbox
+
+`PAYMENT_SANDBOX_ENABLED=true` enables a development-only route that simulates a successful provider payment and returns the one-time activation key. It is enabled by default outside production and rejected when `APP_ENV=production`.
+
+```text
+POST /api/v1/dev/subscription-checkouts/:checkout_id/simulate-payment
+```
+
+Typical local flow:
+
+1. create a checkout with `POST /api/v1/subscription-checkouts`;
+2. call the sandbox route above with the returned checkout id;
+3. use the `activation_key` from the response to register or activate the owner account.
+
 ## Suggested next milestones
 
 1. Add migrations and GORM repositories for menus, bookings, orders and `localops`.

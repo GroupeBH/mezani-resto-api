@@ -69,6 +69,10 @@ func createInput(name string) CreateEstablishmentInput {
 	return CreateEstablishmentInput{Name: name, Type: "RESTAURANT", City: "Kinshasa", Country: "CD", PrimaryCurrency: "CDF"}
 }
 
+func intPtr(value int) *int {
+	return &value
+}
+
 func TestValidActivationKeyRegistersOwner(t *testing.T) {
 	fixture := newAccountFixture()
 	issued := fixture.issueKey(t, IssueActivationKeyInput{AssignedEmail: "owner@example.com", MaxUses: 1})
@@ -267,7 +271,7 @@ func TestPaidPlanIssuesKeyAndControlsEstablishmentQuota(t *testing.T) {
 	fixture := newAccountFixture()
 	plan, err := fixture.service.CreateSubscriptionPlan(context.Background(), CreateSubscriptionPlanInput{
 		Code: "GROWTH", Name: "Croissance", PriceAmountMinor: 3500, Currency: "USD",
-		BillingPeriodMonths: 1, MaxEstablishments: 2, Status: StatusActive,
+		BillingPeriodMonths: 1, MaxEstablishments: intPtr(2), Status: StatusActive,
 	})
 	if err != nil {
 		t.Fatalf("create plan: %v", err)
@@ -314,8 +318,8 @@ func TestExistingOwnerRedeemsPaidKeyToIncreaseQuota(t *testing.T) {
 		t.Fatal(err)
 	}
 	plan, err := fixture.service.CreateSubscriptionPlan(context.Background(), CreateSubscriptionPlanInput{
-		Code: "NETWORK", Name: "Réseau", PriceAmountMinor: 7500, Currency: "USD",
-		BillingPeriodMonths: 1, MaxEstablishments: 3, Status: StatusActive,
+		Code: "NETWORK", Name: "RÃƒÂ©seau", PriceAmountMinor: 7500, Currency: "USD",
+		BillingPeriodMonths: 1, MaxEstablishments: intPtr(3), Status: StatusActive,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -345,7 +349,7 @@ func TestExpiredSubscriptionBlocksNewEstablishment(t *testing.T) {
 	fixture := newAccountFixture()
 	plan, err := fixture.service.CreateSubscriptionPlan(context.Background(), CreateSubscriptionPlanInput{
 		Code: "MONTHLY", Name: "Mensuel", PriceAmountMinor: 2000, Currency: "USD",
-		BillingPeriodMonths: 1, MaxEstablishments: 2, Status: StatusActive,
+		BillingPeriodMonths: 1, MaxEstablishments: intPtr(2), Status: StatusActive,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -364,5 +368,42 @@ func TestExpiredSubscriptionBlocksNewEstablishment(t *testing.T) {
 	_, err = fixture.service.CreateEstablishment(context.Background(), owner.User.ID, owner.Organization.ID, createInput("Expired"))
 	if !errors.Is(err, ErrSubscriptionInactive) {
 		t.Fatalf("expected expired subscription refusal, got %v", err)
+	}
+}
+
+func TestUnlimitedPaidPlanAllowsManyEstablishments(t *testing.T) {
+	fixture := newAccountFixture()
+	plan, err := fixture.service.CreateSubscriptionPlan(context.Background(), CreateSubscriptionPlanInput{
+		Code: "PRO_UNLIMITED_TEST", Name: "MEZANI Pro Test", PriceAmountMinor: 10000, Currency: "USD",
+		BillingPeriodMonths: 1, MaxEstablishments: nil, Status: StatusActive,
+	})
+	if err != nil {
+		t.Fatalf("create unlimited plan: %v", err)
+	}
+	checkout, err := fixture.service.CreateSubscriptionCheckout(context.Background(), CreateSubscriptionCheckoutInput{
+		PlanID: plan.ID, Email: "pro@example.com", PaymentMethod: "card",
+	})
+	if err != nil {
+		t.Fatalf("create checkout: %v", err)
+	}
+	confirmed, err := fixture.service.ConfirmSubscriptionCheckout(context.Background(), checkout.ID, ConfirmSubscriptionCheckoutInput{ProviderReference: "provider-pro-unlimited"})
+	if err != nil {
+		t.Fatalf("confirm checkout: %v", err)
+	}
+	if confirmed.Key.ActivationKey.MaxEstablishments != nil {
+		t.Fatalf("unlimited activation key must not carry a quota: %+v", confirmed.Key.ActivationKey.MaxEstablishments)
+	}
+	owner := fixture.register(t, confirmed.Key.Key, "pro@example.com")
+	entitlement, err := fixture.service.CurrentSubscription(context.Background(), owner.User.ID, owner.Organization.ID)
+	if err != nil {
+		t.Fatalf("current subscription: %v", err)
+	}
+	if entitlement.MaxEstablishments != nil {
+		t.Fatalf("unlimited entitlement must use nil quota, got %v", *entitlement.MaxEstablishments)
+	}
+	for index := 1; index <= 5; index++ {
+		if _, err := fixture.service.CreateEstablishment(context.Background(), owner.User.ID, owner.Organization.ID, createInput(fmt.Sprintf("Pro Site %d", index))); err != nil {
+			t.Fatalf("unlimited plan should allow site %d: %v", index, err)
+		}
 	}
 }

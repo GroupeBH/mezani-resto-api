@@ -17,9 +17,14 @@ type Config struct {
 	APIKeys        map[string]struct{}
 	AdminTokens    map[string]struct{}
 	PlatformTokens map[string]struct{}
+	PaymentSandbox PaymentSandboxConfig
 	Redis          RedisConfig
 	RestaurantAuth RestaurantAuthConfig
 	LogLevel       slog.Level
+}
+
+type PaymentSandboxConfig struct {
+	Enabled bool
 }
 
 type RedisConfig struct {
@@ -52,6 +57,9 @@ func Load() Config {
 		APIKeys:        parseSet(os.Getenv("API_KEYS")),
 		AdminTokens:    parseSet(os.Getenv("ADMIN_TOKENS")),
 		PlatformTokens: parseSet(os.Getenv("PLATFORM_ADMIN_TOKENS")),
+		PaymentSandbox: PaymentSandboxConfig{
+			Enabled: envBool("PAYMENT_SANDBOX_ENABLED", !strings.EqualFold(appEnv, "production")),
+		},
 		Redis: RedisConfig{
 			Enabled:   envBool("REDIS_ENABLED", false),
 			Addr:      env("REDIS_ADDR", "localhost:6379"),
@@ -78,6 +86,9 @@ func (c Config) HTTPAddr() string {
 func (c Config) Validate() error {
 	if strings.EqualFold(strings.TrimSpace(c.AppEnv), "production") && strings.TrimSpace(c.RestaurantAuth.JWTSecret) == "" {
 		return errors.New("JWT_SECRET is required in production")
+	}
+	if strings.EqualFold(strings.TrimSpace(c.AppEnv), "production") && c.PaymentSandbox.Enabled {
+		return errors.New("PAYMENT_SANDBOX_ENABLED must be false in production")
 	}
 	return nil
 }

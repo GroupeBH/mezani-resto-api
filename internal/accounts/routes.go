@@ -34,3 +34,7 @@ func RegisterPlatformRoutes(router gin.IRoutes, handler *Handler) {
 	router.DELETE("/activation-keys/:key_id", handler.RevokeActivationKey)
 	router.PATCH("/organizations/:organization_id", handler.UpdateOrganization)
 }
+
+func RegisterDevRoutes(router gin.IRoutes, handler *Handler) {
+	router.POST("/subscription-checkouts/:checkout_id/simulate-payment", handler.SimulateSubscriptionPayment)
+}

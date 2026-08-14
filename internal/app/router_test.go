@@ -556,6 +556,37 @@ func TestMultiEstablishmentOwnerEndToEndIsolation(t *testing.T) {
 	}
 }
 
+func TestDefaultSubscriptionPlansExposeConfiguredPricesAndUnlimitedPro(t *testing.T) {
+	router := NewRouter(config.Config{AppEnv: "test"}, slog.Default())
+
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/subscription-plans", nil)
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("list default plans: status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var response struct {
+		Plans []struct {
+			Code              string `json:"code"`
+			PriceAmountMinor  int64  `json:"price_amount_minor"`
+			MaxEstablishments *int   `json:"max_establishments"`
+		} `json:"plans"`
+	}
+	decodeJSON(t, rec, &response)
+	expectedPrices := map[string]int64{"LITE": 1000, "STANDARD": 3000, "PRO": 10000}
+	if len(response.Plans) != len(expectedPrices) {
+		t.Fatalf("expected three default plans, got %+v", response.Plans)
+	}
+	for _, plan := range response.Plans {
+		if expectedPrices[plan.Code] != plan.PriceAmountMinor {
+			t.Fatalf("unexpected price for %s: %d", plan.Code, plan.PriceAmountMinor)
+		}
+		if plan.Code == "PRO" && plan.MaxEstablishments != nil {
+			t.Fatalf("PRO must be unlimited, got %d", *plan.MaxEstablishments)
+		}
+	}
+}
+
 func TestPaidSubscriptionEndToEndUnlocksConfiguredQuota(t *testing.T) {
 	router := NewRouter(config.Config{AppEnv: "test"}, slog.Default())
 
@@ -626,5 +657,107 @@ func TestPaidSubscriptionEndToEndUnlocksConfiguredQuota(t *testing.T) {
 		if recorder.Code != expectedStatus {
 			t.Fatalf("paid quota request %d: expected=%d got=%d body=%s", index+1, expectedStatus, recorder.Code, recorder.Body.String())
 		}
+	}
+}
+
+func TestSandboxSubscriptionPaymentIssuesActivationKeyInDevelopment(t *testing.T) {
+	router := NewRouter(config.Config{
+		AppEnv:         "development",
+		PaymentSandbox: config.PaymentSandboxConfig{Enabled: true},
+	}, slog.Default())
+
+	plansRequest := httptest.NewRequest(http.MethodGet, "/api/v1/subscription-plans", nil)
+	plansRecorder := httptest.NewRecorder()
+	router.ServeHTTP(plansRecorder, plansRequest)
+	if plansRecorder.Code != http.StatusOK {
+		t.Fatalf("list plans: status=%d body=%s", plansRecorder.Code, plansRecorder.Body.String())
+	}
+	var plansResponse struct {
+		Plans []struct {
+			ID   string `json:"id"`
+			Code string `json:"code"`
+		} `json:"plans"`
+	}
+	decodeJSON(t, plansRecorder, &plansResponse)
+	var standardPlanID string
+	for _, plan := range plansResponse.Plans {
+		if plan.Code == "STANDARD" {
+			standardPlanID = plan.ID
+			break
+		}
+	}
+	if standardPlanID == "" {
+		t.Fatal("expected STANDARD plan")
+	}
+
+	checkoutRequest := httptest.NewRequest(http.MethodPost, "/api/v1/subscription-checkouts", bytes.NewBufferString(`{"plan_id":"`+standardPlanID+`","email":"sandbox@example.com","payment_method":"sandbox"}`))
+	checkoutRequest.Header.Set("Content-Type", "application/json")
+	checkoutRecorder := httptest.NewRecorder()
+	router.ServeHTTP(checkoutRecorder, checkoutRequest)
+	if checkoutRecorder.Code != http.StatusCreated {
+		t.Fatalf("create sandbox checkout: status=%d body=%s", checkoutRecorder.Code, checkoutRecorder.Body.String())
+	}
+	var checkout struct {
+		ID     string `json:"id"`
+		Status string `json:"status"`
+	}
+	decodeJSON(t, checkoutRecorder, &checkout)
+	if checkout.Status != "PENDING" {
+		t.Fatalf("expected pending checkout before simulation, got %s", checkout.Status)
+	}
+
+	simulateRequest := httptest.NewRequest(http.MethodPost, "/api/v1/dev/subscription-checkouts/"+checkout.ID+"/simulate-payment", nil)
+	simulateRecorder := httptest.NewRecorder()
+	router.ServeHTTP(simulateRecorder, simulateRequest)
+	if simulateRecorder.Code != http.StatusOK {
+		t.Fatalf("simulate payment: status=%d body=%s", simulateRecorder.Code, simulateRecorder.Body.String())
+	}
+	var simulated struct {
+		Mode          string `json:"mode"`
+		ActivationKey string `json:"activation_key"`
+		Checkout      struct {
+			Status string `json:"status"`
+		} `json:"checkout"`
+	}
+	decodeJSON(t, simulateRecorder, &simulated)
+	if simulated.Mode != "sandbox" || simulated.ActivationKey == "" || simulated.Checkout.Status != "PAID" {
+		t.Fatalf("unexpected sandbox response: %+v", simulated)
+	}
+
+	registerRequest := httptest.NewRequest(http.MethodPost, "/api/v1/auth/register-with-activation-key", bytes.NewBufferString(`{"key":"`+simulated.ActivationKey+`","name":"Sandbox Owner","email":"sandbox@example.com","password":"password-123","organization_name":"Sandbox Group"}`))
+	registerRequest.Header.Set("Content-Type", "application/json")
+	registerRecorder := httptest.NewRecorder()
+	router.ServeHTTP(registerRecorder, registerRequest)
+	if registerRecorder.Code != http.StatusCreated {
+		t.Fatalf("register sandbox owner: status=%d body=%s", registerRecorder.Code, registerRecorder.Body.String())
+	}
+}
+
+func TestSandboxSubscriptionPaymentRouteIsDisabledWhenNotConfigured(t *testing.T) {
+	router := NewRouter(config.Config{
+		AppEnv:         "development",
+		PaymentSandbox: config.PaymentSandboxConfig{Enabled: false},
+	}, slog.Default())
+
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/dev/subscription-checkouts/subscription_checkout_test/simulate-payment", nil)
+	recorder := httptest.NewRecorder()
+	router.ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusNotFound {
+		t.Fatalf("expected sandbox route disabled with 404, got %d body=%s", recorder.Code, recorder.Body.String())
+	}
+}
+
+func TestSandboxSubscriptionPaymentRouteIsNeverEnabledInProduction(t *testing.T) {
+	router := NewRouter(config.Config{
+		AppEnv:         "production",
+		PaymentSandbox: config.PaymentSandboxConfig{Enabled: true},
+		RestaurantAuth: config.RestaurantAuthConfig{JWTSecret: "production-secret"},
+	}, slog.Default())
+
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/dev/subscription-checkouts/subscription_checkout_test/simulate-payment", nil)
+	recorder := httptest.NewRecorder()
+	router.ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusNotFound {
+		t.Fatalf("expected production sandbox route disabled with 404, got %d body=%s", recorder.Code, recorder.Body.String())
 	}
 }

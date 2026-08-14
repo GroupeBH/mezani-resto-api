@@ -20,9 +20,17 @@ User -> OrganizationMembership -> Organization -> Establishment
 
 ## Plans, payment and quotas
 
-`subscription_plans` owns the price, currency, billing period and maximum establishment count. `subscription_checkouts` snapshots the server-side price and remains `PENDING` until a trusted provider confirmation. `organization_subscriptions` records the active paid period. New establishment creation locks and checks the current subscription and counts active establishments in the same transaction.
+`subscription_plans` owns the price, currency, billing period and maximum establishment count. `max_establishments = NULL` means unlimited establishments. `subscription_checkouts` snapshots the server-side price and remains `PENDING` until a trusted provider confirmation. `organization_subscriptions` records the active paid period. New establishment creation locks and checks the current subscription and counts active establishments in the same transaction.
 
-Migration `000005_subscription_plans` creates three inactive commercial templates. They deliberately have a zero price so no accidental charge is possible. A platform operator must configure a positive price and set a plan to `ACTIVE` before it appears in MEZANI Admin.
+Migration `000005_subscription_plans` creates the default monthly commercial plans:
+
+- `LITE`: 10 USD/month, 1 establishment.
+- `STANDARD`: 30 USD/month, 3 establishments.
+- `PRO`: 100 USD/month, unlimited establishments.
+
+Migration `000006_default_subscription_plans` updates existing databases that already applied `000005`, including making the Pro quota nullable.
+
+For local development, `PAYMENT_SANDBOX_ENABLED=true` exposes `POST /api/v1/dev/subscription-checkouts/:checkout_id/simulate-payment`. The route reuses the same checkout-confirmation service as a trusted provider callback, marks the checkout as paid and returns the raw activation key once. It is never registered in production, and configuration validation rejects `PAYMENT_SANDBOX_ENABLED=true` when `APP_ENV=production`.
 
 ## Permissions
 

@@ -18,3 +18,14 @@ func TestDevelopmentAllowsDefaultJWTSecret(t *testing.T) {
 		t.Fatalf("development configuration should remain convenient: %v", err)
 	}
 }
+
+func TestProductionRejectsPaymentSandbox(t *testing.T) {
+	cfg := Config{
+		AppEnv:         "production",
+		PaymentSandbox: PaymentSandboxConfig{Enabled: true},
+		RestaurantAuth: RestaurantAuthConfig{JWTSecret: "a-production-secret"},
+	}
+	if err := cfg.Validate(); err == nil {
+		t.Fatal("expected production payment sandbox validation error")
+	}
+}
